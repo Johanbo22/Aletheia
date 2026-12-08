@@ -114,7 +114,7 @@ class StatusBar(QStatusBar):
         self.history_button.setToolTip("View Log History")
         self.history_button.setFixedWidth(24)
         self.history_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.history_button.clicked.connect(self.show_log_history)
+        self.history_button.clicked.connect(lambda _checked=False: self.show_log_history())
 
         self.error_count: int = 0
         self.warning_count: int = 0
@@ -389,8 +389,10 @@ class StatusBar(QStatusBar):
                 self.show_log_history()
                 return True
             if source is self.issue_counter_label:
+                has_errors: bool = self.error_count > 0
+                has_warnings: bool = self.warning_count > 0
                 self.clear_issue_counters()
-                self.show_log_history()
+                self.show_log_history(filter_errors=has_errors, filter_warnings=has_warnings)
                 return True
             if source is self.source_label and self._full_source_path:
                 if self.source_label.text() != "Copied!":
@@ -531,17 +533,25 @@ class StatusBar(QStatusBar):
             if self.progress_bar.isHidden():
                 self.progress_bar.show()
 
-    def show_log_history(self) -> None:
-        """Open a popup window showing all session logs"""
+    def show_log_history(self, *, filter_errors: bool = False, filter_warnings: bool = False) -> None:
+        """Open a popup window showing all session logs, and optionally filter by issue-level"""
         if self.popup is not None:
             if self.popup.isVisible():
+                if filter_errors or filter_warnings:
+                    self.popup.set_level_filters(filter_errors=filter_errors, filter_warnings=filter_warnings)
+                    return
                 self.popup.close()
                 return
             else:
                 self.popup.deleteLater()
                 self.popup = None
 
-        self.popup = LogHistoryPopup(list(self.log_history), self)
+        self.popup = LogHistoryPopup(
+            list(self.log_history),
+            self,
+            filter_errors=filter_errors,
+            filter_warnings=filter_warnings,
+        )
 
         button_position = self.history_button.mapToGlobal(QPoint(0, 0))
         button_width = self.history_button.width()
@@ -575,7 +585,7 @@ class StatusBar(QStatusBar):
         menu.setObjectName("terminal_context_menu")
 
         open_action = QAction("Open Log History", self)
-        open_action.triggered.connect(self.show_log_history)
+        open_action.triggered.connect(lambda _checked=False: self.show_log_history())
 
         copy_action = QAction("Copy latest log", self)
         copy_action.triggered.connect(self._copy_latest_log)
