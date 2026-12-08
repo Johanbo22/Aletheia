@@ -3,13 +3,18 @@ import logging
 from pathlib import Path
 from typing import Dict, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QFontDatabase, QPaintEvent, QPainter, QPen
-from PyQt6.QtWidgets import QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, \
-    QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontDatabase, QMouseEvent, QPaintEvent, QPainter, QPen, QTextBlock, QTextCursor, QTextLayout
+from PyQt6.QtWidgets import QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, \
+    QSplitter, QToolTip, QVBoxLayout, QWidget
 
 from src.core.global_signals import LogLevel, ToastLevel, global_signals
-from src.ui.PythonHighlighter import DefaultColorScheme, PythonHighlighter, SyntaxCategory
+from src.ui.PythonHighlighter import (
+    DefaultColorScheme,
+    PythonHighlighter,
+    SYNTAX_CATEGORY_PROPERTY,
+    SyntaxCategory
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +96,128 @@ class ColorPickerButton(QPushButton):
         painter.drawRoundedRect(rect, 4, 4)
         painter.end()
 
+    def open_color_picker(self) -> None:
+        """
+        Opens the colour picker dialog for this button
+
+        Exposed as a public entry point so external interactions such as
+        clicking a token in thre preview editor, can trigger the colour seletion
+        """
+        self._choose_color()
+
     def _choose_color(self) -> None:
         color = QColorDialog.getColor(QColor(self._color), self.window(), "Select Color for this syntax token")
         if color.isValid():
             self.set_color(color.name())
+
+class InteractivePreviewEditor(QPlainTextEdit):
+    """
+    Read-only code preview that lets users hover and lcick highlighted tokens
+
+    Reads the SyntaxCategory metadata attached by PythonHighlighter so users can
+    pick colours directly from code examples without guessing token labels
+    """
+    tokenClicked = pyqtSignal(SyntaxCategory)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._hovered_category: Optional[SyntaxCategory] = None
+        self.setReadOnly(True)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        """
+        Updates the pointer cursor and tooltip when hovering over a token
+        :param event:  Mouse move event in viewport coordinates
+        """
+        category = self._category_at_pos(event.position().toPoint())
+        cursor_shape = (
+            Qt.CursorShape.PointingHandCursor
+            if category is not None
+            else Qt.CursorShape.ArrowCursor
+        )
+        self.viewport().setCursor(cursor_shape)
+
+        if category is None:
+            if self._hovered_category is not None:
+                self._hovered_category = None
+                self.viewport().setToolTip("")
+                QToolTip.hideText()
+        else:
+            tooltip_text = f"{category.value} - Click t change color"
+            if category != self._hovered_category:
+                self._hovered_category = category
+                self.viewport().setToolTip(tooltip_text)
+            QToolTip.showText(event.globalPosition().toPoint(), tooltip_text, self)
+
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        """
+        Clears the hover cursor and tooltip state when the pointer leaves the preview
+
+        :param event: Widget leave event
+        """
+        self._hovered_category = None
+        self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        self.viewport().setToolTip("")
+        QToolTip.hideText()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        """
+        Emits tokenClicked when the user lef-clicks a highlighted syntax token
+
+        :param event: Mouse press event in viewport coordinates
+        """
+        if event.button() == Qt.MouseButton.LeftButton:
+            category = self._category_at_pos(event.position().toPoint())
+            if category is not None:
+                self.tokenClicked.emit(category)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def _category_at_pos(self, pos: QPoint) -> Optional[SyntaxCategory]:
+        """
+        Resolves the SyntaxCategory at the given viewport point, if any
+
+        :param pos:Point in viewport coordinates
+        :return: Matching SyntaxCategory, or None if the point is not a highlighted token
+        """
+        cursor: QTextCursor = self.cursorForPosition(pos)
+        cursor_rect: QRect = self.cursorRect(cursor)
+        if pos.y() < cursor_rect.top() or pos.y() > cursor_rect.bottom():
+            return None
+
+        block: QTextBlock = cursor.block()
+        layout: QTextLayout = block.layout()
+        if layout is None:
+            return None
+
+        position_in_block: int = cursor.positionInBlock()
+        if pos.x() < cursor_rect.left() and position_in_block > 0:
+            position_in_block -= 1
+        elif pos.x() > cursor_rect.right() and position_in_block >= len(block.text()):
+            return None
+
+        for format_range in layout.formats():
+            range_end: int = format_range.start + format_range.length
+            if not (format_range.start <= position_in_block < range_end):
+                continue
+
+            raw_category = format_range.format.property(SYNTAX_CATEGORY_PROPERTY)
+            if not isinstance(raw_category, str):
+                continue
+
+            try:
+                return SyntaxCategory(raw_category)
+            except ValueError:
+                return None
+
+        return None
 
 class SyntaxHighlightSettingsDialog(QDialog):
     """
@@ -169,11 +292,11 @@ class SyntaxHighlightSettingsDialog(QDialog):
         return controls_widget
 
     def _create_scrollable_form(self, current_scheme: Dict[SyntaxCategory, str]) -> QScrollArea:
-        scroll_area = QScrollArea()
-        scroll_area.setProperty("styleClass", "transparent_scroll_area")
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setProperty("styleClass", "transparent_scroll_area")
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         form_container = QWidget()
         form_layout = QFormLayout(form_container)
@@ -186,17 +309,20 @@ class SyntaxHighlightSettingsDialog(QDialog):
             self.color_buttons[category] = btn
             form_layout.addRow(f"{category.value}:", btn)
 
-        scroll_area.setWidget(form_container)
-        return scroll_area
+        self.scroll_area.setWidget(form_container)
+        return self.scroll_area
 
     def _create_preview_group(self, current_scheme: Dict[SyntaxCategory, str]) -> QGroupBox:
         preview_widget = QGroupBox("Preview")
         preview_layout = QVBoxLayout(preview_widget)
 
-        self.preview_editor = QPlainTextEdit()
-        self.preview_editor.setReadOnly(True)
-        self.preview_editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        hint_label = QLabel("Click any highlighted token to change its color")
+        hint_label.setProperty("styleClass", "info_text")
+        preview_layout.addWidget(hint_label)
+
+        self.preview_editor = InteractivePreviewEditor()
         self.preview_editor.setObjectName("syntax_preview_editor")
+        self.preview_editor.tokenClicked.connect(self._on_preview_token_clicked)
 
         font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         font.setPointSize(10)
@@ -210,6 +336,19 @@ class SyntaxHighlightSettingsDialog(QDialog):
         preview_layout.addWidget(self.preview_editor)
 
         return preview_widget
+
+    def _on_preview_token_clicked(self, category: SyntaxCategory) -> None:
+        """
+        Scrolls to and opens the color picker for a syntax token clicked in the preview
+
+        :param category: Syntax category resolved from the clicked preview token
+        """
+        target_button: ColorPickerButton | None = self.color_buttons.get(category)
+        if target_button is None:
+            return
+
+        self.scroll_area.ensureWidgetVisible(target_button)
+        target_button.open_color_picker()
 
     def _setup_button_box(self, layout: QVBoxLayout) -> None:
         self.button_box = QDialogButtonBox(

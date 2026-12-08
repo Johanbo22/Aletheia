@@ -2,7 +2,9 @@ import re
 from enum import Enum
 from typing import Dict, List, Pattern, Tuple
 
-from PyQt6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument
+from PyQt6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument, QTextFormat
+
+SYNTAX_CATEGORY_PROPERTY: int = int(QTextFormat.Property.UserProperty) + 1
 
 class SyntaxCategory(str, Enum):
     Keyword = "Keyword"
@@ -66,7 +68,9 @@ class PythonHighlighter(QSyntaxHighlighter):
         """
         self.highlighting_rules.clear()
 
-        operator_format = self._create_format(self.color_scheme[SyntaxCategory.Operator])
+        operator_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Operator], SyntaxCategory.Operator
+        )
         operators = [
             r"=", r"\+", r"-", r"\*", r"/", r"//", r"%", r"\*\*",
             r"==", r"!=", r"<", r">", r"<=", r">=",
@@ -76,19 +80,25 @@ class PythonHighlighter(QSyntaxHighlighter):
             re.compile("|".join(operators)), 0, operator_format, SyntaxCategory.Operator
         ))
 
-        number_format = self._create_format(self.color_scheme[SyntaxCategory.Number])
+        number_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Number], SyntaxCategory.Number
+        )
         number_pattern = re.compile(
             r"\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|"
             r"(?:\d[\d_]*)(?:\.[\d_]+)?(?:[eE][+-]?[\d_]+)?[jJ]?)\b"
         )
         self.highlighting_rules.append((number_pattern, 0, number_format, SyntaxCategory.Number))
 
-        func_format = self._create_format(self.color_scheme[SyntaxCategory.Function])
+        func_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Function], SyntaxCategory.Function
+        )
         self.highlighting_rules.append((
             re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?=\()"), 0, func_format, SyntaxCategory.Function
         ))
 
-        builtin_format = self._create_format(self.color_scheme[SyntaxCategory.Builtin])
+        builtin_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Builtin], SyntaxCategory.Builtin
+        )
         builtins = [
             "print", "range", "len", "list", "dict", "set", "str", "int",
             "float", "bool", "zip", "enumerate", "min", "max", "sum",
@@ -98,7 +108,9 @@ class PythonHighlighter(QSyntaxHighlighter):
             re.compile(r"\b(?:" + "|".join(builtins) + r")\b"), 0, builtin_format, SyntaxCategory.Builtin
         ))
 
-        keyword_format = self._create_format(self.color_scheme[SyntaxCategory.Keyword], is_bold=True)
+        keyword_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Keyword], SyntaxCategory.Keyword, is_bold=True
+        )
         keywords = [
             "def", "class", "if", "else", "elif", "while", "for", "in",
             "return", "try", "except", "import", "from", "as", "True",
@@ -110,45 +122,67 @@ class PythonHighlighter(QSyntaxHighlighter):
             re.compile(r"\b(?:" + "|".join(keywords) + r")\b"), 0, keyword_format, SyntaxCategory.Keyword
         ))
 
-        self_format = self._create_format(self.color_scheme[SyntaxCategory.Self_Cls], is_italic=True)
+        self_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Self_Cls], SyntaxCategory.Self_Cls, is_italic=True
+        )
         self.highlighting_rules.append((re.compile(r"\bself\b"), 0, self_format, SyntaxCategory.Self_Cls))
         self.highlighting_rules.append((re.compile(r"\bcls\b"), 0, self_format, SyntaxCategory.Self_Cls))
 
-        magic_format = self._create_format(self.color_scheme[SyntaxCategory.MagicMethod], is_italic=True)
+        magic_format = self._create_format(
+            self.color_scheme[SyntaxCategory.MagicMethod], SyntaxCategory.MagicMethod, is_italic=True
+        )
         self.highlighting_rules.append((re.compile(r"\b__\w+__\b"), 0, magic_format, SyntaxCategory.MagicMethod))
 
         self.highlighting_rules.append(
             (re.compile(r"\bdef\s+([A-Za-z_][A-Za-z0-9_]*)"), 1, func_format, SyntaxCategory.Function))
 
-        class_format = self._create_format(self.color_scheme[SyntaxCategory.ClassName], is_bold=True)
+        class_format = self._create_format(
+            self.color_scheme[SyntaxCategory.ClassName], SyntaxCategory.ClassName, is_bold=True
+        )
         self.highlighting_rules.append(
             (re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)"), 1, class_format, SyntaxCategory.ClassName))
 
-        decorator_format = self._create_format(self.color_scheme[SyntaxCategory.Decorator])
+        decorator_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Decorator], SyntaxCategory.Decorator
+        )
         self.highlighting_rules.append((re.compile(r"@[A-Za-z0-9_.]+"), 0, decorator_format, SyntaxCategory.Decorator))
 
-        string_format = self._create_format(self.color_scheme[SyntaxCategory.String])
+        string_format = self._create_format(
+            self.color_scheme[SyntaxCategory.String], SyntaxCategory.String
+        )
         self.highlighting_rules.append((re.compile(r'"[^"\\]*(\\.[^"\\]*)*"'), 0, string_format, SyntaxCategory.String))
         self.highlighting_rules.append((re.compile(r"'[^'\\]*(\\.[^'\\]*)*'"), 0, string_format, SyntaxCategory.String))
 
-        self.multi_string_format = self._create_format(self.color_scheme[SyntaxCategory.Docstring], is_italic=True)
+        self.multi_string_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Docstring], SyntaxCategory.Docstring, is_italic=True
+        )
         self.double_multi_pattern = re.compile(r'"""')
         self.single_multi_pattern = re.compile(r"'''")
 
-        comment_format = self._create_format(self.color_scheme[SyntaxCategory.Comment], is_italic=True)
+        comment_format = self._create_format(
+            self.color_scheme[SyntaxCategory.Comment], SyntaxCategory.Comment, is_italic=True
+        )
         self.highlighting_rules.append((re.compile(r"#[^\n]*"), 0, comment_format, SyntaxCategory.Comment))
 
-    def _create_format(self, color_hex: str, is_bold: bool = False, is_italic: bool = False) -> QTextCharFormat:
+    def _create_format(
+            self,
+            color_hex: str,
+            category: SyntaxCategory,
+            is_bold: bool = False,
+            is_italic: bool = False,
+    ) -> QTextCharFormat:
         """
-        Builds a QTextCharFormat with the requested font attributes
+        Builds a QTextCharFormat with the requested font attributes and category metadata
 
         :param color_hex: Hexadecimal color representation
+        :param category: Syntax category associated with this format
         :param is_bold: Bold font style if True
         :param is_italic: Italic font style if True
         :return: Configured QTextCharFormat object
         """
         text_format = QTextCharFormat()
         text_format.setForeground(QColor(color_hex))
+        text_format.setProperty(SYNTAX_CATEGORY_PROPERTY, category.value)
         if is_bold:
             text_format.setFontWeight(QFont.Weight.Bold)
         if is_italic:
