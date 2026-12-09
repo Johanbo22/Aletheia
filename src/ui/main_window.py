@@ -25,6 +25,7 @@ from src.ui.status_bar import LogLevel, StatusBar
 from src.ui.widgets.AutosaveIndicator import AutosaveIndicator
 from src.ui.widgets.ToastNotification import ToastLevel
 from src.ui.workers import AutosaveWorker, FileImportWorker, GoogleSheetsImportWorker
+from src.ui.widgets.LandingDropOverlay import inspect_dropped_urls
 
 class MainWindow(QWidget):
     """Main widget"""
@@ -122,6 +123,7 @@ class MainWindow(QWidget):
         self.data_tab.request_quit.connect(QApplication.instance().quit)
         self.data_tab.data_modified.connect(self._mark_as_unsaved)
         self.data_tab.request_switch_to_plot.connect(lambda: self.tabs.setCurrentWidget(self.plot_tab))
+        self.data_tab.request_open_dropped_files.connect(self.handle_dropped_urls)
 
         self.tabs.addTab(self.data_tab, data_icon, data_explorer_name)
 
@@ -618,19 +620,11 @@ class MainWindow(QWidget):
         Handle the drag enter event for file imports and project loading
         """
         if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if urls and urls[0].isLocalFile():
-                filepath = Path(urls[0].toLocalFile())
-                valid_extensions = {".csv", ".xlsx", ".xls", ".txt", ".json", ".geojson", ".shp", ".gpkg"}
-
-                project_ext = self.project_manager.PROJECT_EXTENSION.lower()
-                valid_extensions.add(project_ext)
-
-                if filepath.is_file() and filepath.suffix.lower() in valid_extensions:
-                    self.activateWindow()
-                    event.setDropAction(Qt.DropAction.CopyAction)
-                    event.accept()
-                    return
+            result = inspect_dropped_urls(event.mimeData().urls())
+            if result.is_supported:
+                self.activateWindow()
+                event.setDropAction(Qt.DropAction.CopyAction)
+                event.accept()
         event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
@@ -641,6 +635,13 @@ class MainWindow(QWidget):
 
         urls = event.mimeData().urls()
         event.accept()
+
+        QTimer.singleShot(0, lambda: self._process_dropped_urls(urls))
+
+    def handle_dropped_urls(self, urls: list[QUrl]) -> None:
+        """Handle file urls dropped on children"""
+        if not self._confirm_discard_changes():
+            return
 
         QTimer.singleShot(0, lambda: self._process_dropped_urls(urls))
 

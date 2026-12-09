@@ -46,6 +46,7 @@ class DataTab(QWidget):
     request_quit = pyqtSignal()
     request_python_console = pyqtSignal()
     request_switch_to_plot = pyqtSignal()
+    request_open_dropped_files = pyqtSignal(list)
     data_modified = pyqtSignal()
 
     def __init__(
@@ -186,6 +187,7 @@ class DataTab(QWidget):
         self.landing_page.new_dataset_clicked.connect(self.controller.create_new_dataset)
         self.landing_page.settings_clicked.connect(self.request_open_settings.emit)
         self.landing_page.quit_clicked.connect(self.request_quit.emit)
+        self.landing_page.filesDropped.connect(self.request_open_dropped_files.emit)
         self.left_stack.addWidget(self.landing_page)
 
     def _setup_data_view_container(self) -> None:

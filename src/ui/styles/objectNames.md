@@ -135,3 +135,20 @@ usage: Restores a 6px border-top-left-radius on QTabWidget::pane when the tab ba
 limitation: NULL;
 cssFile: tab;
 }
+
+## Overlays
+{
+objectName: LandingDropOverlay;
+description: Full-page translucent backdrop displayed while dragging files over the Landing Page;
+usage: Assigned to LandingDropOverlay QFrame;
+limitation: Used only on LandingPage;
+cssFile: landing_page;
+}
+{
+objectName: LandingDropCard;
+propertyName: dropState;
+description: Centered drop target card inside LandingDropOverlay supporting "supported" and "unsupported" states;
+usage: Assigned to the inner QFrame of LandingDropOverlay with dropState dynamic property;
+limitation: Used only inside LandingDropOverlay;
+cssFile: landing_page;
+}

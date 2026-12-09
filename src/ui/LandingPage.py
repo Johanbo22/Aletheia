@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices
+from PyQt6.QtGui import QColor, QDesktopServices, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QHideEvent, QResizeEvent
 from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
                              QMessageBox, QPushButton, QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -11,6 +11,7 @@ from src.core.global_signals import ToastLevel, global_signals
 from src.core.markdown_parser import ParseMode, parse_changelog
 from src.core.resource_loader import get_resource_path
 from src.ui.dialogs.RenameProjectDialog import RenameProjectDialog
+from src.ui.widgets.LandingDropOverlay import LandingDropOverlay, inspect_dropped_urls
 from src.ui.widgets.ProjectCard import ProjectCard
 
 class ChangelogViewer(QDialog):
@@ -53,10 +54,14 @@ class LandingPage(QWidget):
     settings_clicked = pyqtSignal()
     quit_clicked = pyqtSignal()
     update_available = pyqtSignal(str, str)
+    filesDropped = pyqtSignal(list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._last_drop_is_supported: bool = False
+        self.setAcceptDrops(True)
         self.init_ui()
+        self._drop_overlay: LandingDropOverlay = LandingDropOverlay(self)
         self._connect_update_signal()
 
     def _connect_update_signal(self) -> None:
@@ -449,3 +454,71 @@ class LandingPage(QWidget):
         no_recent_label.setFixedWidth(button_width)
         no_recent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.recent_projects_layout.addWidget(no_recent_label)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Keep the active drag overlay aligned to the landing page bounds"""
+        super().resizeEvent(event)
+        self._drop_overlay.sync_to_parent()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        """Ensure the drag overlay is dismissed if the landing page hides"""
+        self._last_drop_is_supported = False
+        self._drop_overlay.hide_immediately()
+        super().hideEvent(event)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        """INspect the dragged file URL and presetnt the overlay with state"""
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+
+        result = inspect_dropped_urls(event.mimeData().urls())
+        self._last_drop_is_supported = result.is_supported
+        self._drop_overlay.show_for_result(result)
+
+        if result.is_supported:
+            top_window = self.window()
+            if top_window is not None:
+                top_window.activateWindow()
+            event.setDropAction(Qt.DropAction.CopyAction)
+        else:
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        """Maintain the drop cursor action while the mimeData().urls() payload moves"""
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+
+        if self._last_drop_is_supported:
+            event.setDropAction(Qt.DropAction.CopyAction)
+        else:
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        """Fade out the overlay when dragged file leaves event zone"""
+        self._last_drop_is_supported = False
+        self._drop_overlay.hide_overlay()
+        event.accept()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        """Dismiss the overlay and report supported fil Url via filesDropped signal"""
+        self._drop_overlay.hide_overlay()
+        self._last_drop_is_supported = False
+
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+
+        urls: list[QUrl] = list(event.mimeData().urls())
+        result = inspect_dropped_urls(urls)
+
+        if not result.is_supported:
+            event.ignore()
+            return
+
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        self.filesDropped.emit(urls)

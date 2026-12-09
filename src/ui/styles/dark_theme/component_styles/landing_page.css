@@ -196,3 +196,39 @@ ChangelogViewer QPushButton {
 ChangelogViewer QPushButton:hover {
     background-color: #2563eb;
 }
+
+QFrame#LandingDropCard {
+    background-color: #1e293b;
+    border-radius: 16px;
+}
+QFrame#LandingDropCard[dropState="supported"] {
+    border: 2px dashed #3b82f6;
+    background-color: rgba(30, 41, 59, 248);
+}
+QFrame#LandingDropCard[dropState="unsupported"] {
+    border: 2px dashed #ef4444;
+    background-color: rgba(45, 24, 32, 248);
+}
+QLabel#LandingDropIcon {
+    background: transparent;
+}
+QLabel#LandingDropTitle {
+    font-size: 20px;
+    font-weight: bold;
+    color: #f8fafc;
+    background: transparent;
+}
+QLabel#LandingDropFilename {
+    font-size: 13px;
+    font-weight: 600;
+    color: #60a5fa;
+    background: transparent;
+}
+QFrame#LandingDropCard[dropState="unsupported"] QLabel#LandingDropFilename {
+    color: #fca5a5;
+}
+QLabel#LandingDropHint {
+    font-size: 11px;
+    color: #94a3b8;
+    background: transparent;
+}
