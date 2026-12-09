@@ -3,9 +3,9 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QObject, QSettings, Qt
-from PyQt6.QtGui import QColor, QIcon, QKeySequence
+from PyQt6.QtGui import QIcon, QKeySequence
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import QFontComboBox, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QPushButton, QSizePolicy, QSplitter, QStackedLayout, QToolBox, QToolButton, QVBoxLayout, \
+from PyQt6.QtWidgets import QFontComboBox, QFrame, QHBoxLayout, QPushButton, QSizePolicy, QSplitter, QStackedLayout, QToolBox, QToolButton, QVBoxLayout, \
     QWidget
 from matplotlib.backends.backend_qt import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -80,13 +80,6 @@ class PlotTabUI(QWidget):
         self.shortcut_button.setIcon(QIcon(str(icon_path)))
         self.shortcut_button.setToolTip("View Keyboard && Mouse shortcuts")
         self.toolbar.addWidget(self.shortcut_button)
-
-        shadow_effect = QGraphicsDropShadowEffect(self)
-        shadow_effect.setBlurRadius(20)
-        shadow_effect.setColor(QColor(0, 0, 0, 30))
-        shadow_effect.setOffset(0, 4)
-        self.canvas_container.setGraphicsEffect(shadow_effect)
-        self.canvas.figure.patch.set_alpha(0.0)
 
         left_layout.addWidget(self.toolbar)
         left_layout.addWidget(self.canvas_container, 1)

@@ -13,6 +13,10 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import SpanSelector
 
+from src.controller.plot_controllers.spatial_hit_index import (
+SPATIAL_INDEX_MIN_POINTS,
+SpatialHitIndex
+)
 from src.ui.status_bar import LogLevel
 from src.ui.widgets.ViewCubeWidget import ViewCubeWidget
 
@@ -40,7 +44,8 @@ IGNORED_LINE_GIDS: Final[frozenset[str]] = frozenset(
     {"regression_line", "confidence_interval", "error_bar"}
 )
 ANNOTATION_GID_PREFIX: Final[str] = "annotation_"
-TOOLTIP_DELAY_MS: Final[int] = 40
+TOOLTIP_DELAY_MS: Final[int] = 75
+INTERACTION_DRAW_THROTTLE_MS: Final[int] = 33
 ZOOM_BASE_SCALE: Final[float] = 1.15
 CAMERA_ANIMATION_DURATION_MS: Final[int] = 250
 CAMERA_ANGLE_DIFF_THRESHOLD_DEG: Final[float] = 15.0
@@ -58,11 +63,17 @@ class CanvasInteractionManager:
         self._pan_scale_x: float = 0.0
         self._pan_scale_y: float = 0.0
 
+        self._spatial_index: SpatialHitIndex = SpatialHitIndex()
         self._last_hover_event: Optional[MouseEvent] = None
         self._tooltip_timer: QTimer = QTimer()
         self._tooltip_timer.setSingleShot(True)
         self._tooltip_timer.setInterval(TOOLTIP_DELAY_MS)
         self._tooltip_timer.timeout.connect(self._handle_debounced_tooltip)
+
+        self._interaction_timer: QTimer = QTimer()
+        self._interaction_timer.setSingleShot(True)
+        self._interaction_timer.setInterval(INTERACTION_DRAW_THROTTLE_MS)
+        self._interaction_timer.timeout.connect(self._flush_interaction_draw)
 
         self.view_cube: Optional["ViewCubeWidget"] = None
         self._angle_animation: Optional[QVariantAnimation] = None
@@ -71,6 +82,19 @@ class CanvasInteractionManager:
         self._target_elevation: float = 0.0
 
         self._connect_canvas_events()
+
+    def invalidate_spatial_index(self) -> None:
+        """Invalidate cached spatial index trees after plot data changes"""
+        self._spatial_index.clear()
+
+    def _schedule_interaction_draw(self) -> None:
+        """Coalesce pan/zoom redraws to prevent overloading GUI thread"""
+        if not self._interaction_timer.isActive():
+            self._interaction_timer.start()
+
+    def _flush_interaction_draw(self) -> None:
+        """Execute a canvas redraw after pan / zoom interaction"""
+        self.plot_tab.canvas.draw_idle()
 
     def _connect_canvas_events(self) -> None:
         """Binds matplotlibs canvas event to CanvasInteractionManager methods"""
@@ -172,7 +196,8 @@ class CanvasInteractionManager:
         ax.set_xlim([event.xdata - new_width * (1.0 - relx), event.xdata + new_width * (1.0 * relx)])
         ax.set_ylim([event.ydata - new_height * (1.0 - rely), event.ydata + new_height * rely])
 
-        self.plot_tab.canvas.draw_idle()
+        self._tooltip_timer.stop()
+        self._schedule_interaction_draw()
 
     def on_pick(self, event) -> None:
         """Handles pick events to sync UI panels"""
@@ -262,6 +287,31 @@ class CanvasInteractionManager:
 
         if event.button == MouseButtonCodes.LEFT:
             self._handle_left_click_annotation(event)
+            self._handle_fast_spatial_pick(event)
+
+    def _handle_fast_spatial_pick(self, event: MouseEvent) -> None:
+        """Select large artists that have Matplotlibs build-in picker disabled"""
+        if self.plot_tab.custom_tabs.currentIndex() == PlotTabIndexes.ANNOTATION:
+            return
+
+        ax: Optional[Axes] = event.inaxes
+        if ax is None or event.x is None or event.y is None or hasattr(ax, "zaxis"):
+            return
+
+        for line in ax.get_lines():
+            if line.get_picker() is not None or line.get_gid() in IGNORED_LINE_GIDS:
+                continue
+            if self._spatial_index.query_line(line, ax, float(event.x), float(event.y)) is not None:
+                self._handle_line_pick(line)
+                return
+
+        for collection in ax.collections:
+            if not isinstance(collection, PathCollection) or collection.get_picker() is not None:
+                continue
+            if self._spatial_index.query_collection(collection, ax, float(event.x), float(event.y)) is not None:
+                self.plot_tab.custom_tabs.setCurrentIndex(PlotTabIndexes.CUSTOMIZATION)
+                self.plot_tab.status_bar.log("Selected scatter points", LogLevel.INFO)
+                return
 
     def _handle_right_click_subplot(self, ax: Axes) -> None:
         """Activate the subplot associated with the clicked axis"""
@@ -325,6 +375,7 @@ class CanvasInteractionManager:
             return
 
         if self._pan_axes and self._pan_start and event.inaxes == self._pan_axes:
+            self._tooltip_timer.stop()
             dx_display: float = event.x - self._pan_start[0]
             dy_display: float = event.y - self._pan_start[1]
 
@@ -340,10 +391,11 @@ class CanvasInteractionManager:
             self._pan_axes.set_ylim(
                 self._pan_start_ylim[0] - dy_data, self._pan_start_ylim[1] - dy_data
             )
-            self.plot_tab.canvas.draw_idle()
+            self._schedule_interaction_draw()
             return
 
         if self.plot_tab.annotation_manager.handle_mouse_move(event):
+            self._tooltip_timer.stop()
             return
 
         self._last_hover_event = event
@@ -351,12 +403,15 @@ class CanvasInteractionManager:
 
     def _handle_debounced_tooltip(self) -> None:
         """Trigger tooltip display once moouse movement stops"""
+        if self._pan_axes is not None or self.plot_tab.annotation_manager.dragged_annotation is not None:
+            return
+        
         if self._last_hover_event is not None and self._last_hover_event.inaxes:
             self._show_data_tooltip(self._last_hover_event)
 
     def _show_data_tooltip(self, event: MouseEvent) -> None:
         """Shows coordinate tooltips when hovering over data points"""
-        if not event.inaxes:
+        if not event.inaxes or hasattr(event.inaxes, "zaxis"):
             return
 
         tooltip_text: Optional[str] = self._find_line_hit(event)
@@ -370,22 +425,39 @@ class CanvasInteractionManager:
             QToolTip.hideText()
 
     def _find_line_hit(self, event: MouseEvent) -> Optional[str]:
-        """Perform hit detection against Line2D elements"""
-        for line in event.inaxes.get_lines():
+        """Perform hit detection against Line2D elements using spatial indexing for large series"""
+        ax: Axes = event.inaxes
+        for line in ax.get_lines():
+            xdata = line.get_xdata()
+            if len(xdata) >= SPATIAL_INDEX_MIN_POINTS and event.x is not None and event.y is not None:
+                hit = self._spatial_index.query_line(line, ax, float(event.x), float(event.y))
+                if hit is not None:
+                    return f"X: {xdata[hit.index]}\nY: {line.get_ydata()[hit.index]}"
+                continue
+            
             contains, index_dict = line.contains(event)
             indices = index_dict.get("ind", [])
             if not contains or len(indices) == 0:
                 continue
 
             point_index: int = indices[0]
-            x_value = line.get_xdata()[point_index]
+            x_value = xdata[point_index]
             y_value = line.get_ydata()[point_index]
             return f"X: {x_value}\nY: {y_value}"
         return None
 
     def _find_collection_hit(self, event: MouseEvent) -> Optional[str]:
-        """Perform hit detection against PathCollection elements"""
-        for collection in event.inaxes.collections:
+        """Perform hit detection against PathCollection elements using spatial indexing for large plots"""
+        ax: Axes = event.inaxes
+        for collection in ax.collections:
+            if isinstance(collection, PathCollection) and event.x is not None and event.y is not None:
+                offsets = collection.get_offsets()
+                if len(offsets) >= SPATIAL_INDEX_MIN_POINTS:
+                    hit = self._spatial_index.query_collection(collection, ax, float(event.x), float(event.y))
+                    if hit is not None:
+                        return f"X: {hit.x_data}\nY: {hit.y_data}"
+                    continue
+            
             contains, index_dict = collection.contains(event)
             indices = index_dict.get("ind", [])
             if not contains or len(indices) == 0:
@@ -409,13 +481,17 @@ class CanvasInteractionManager:
             self._pan_start_xlim = None
             self._pan_start_ylim = None
             self._pan_scale_x = 0.0
-            self._pan_scale_y = 0.0
+            self._pan_scale_y = 0.
+            if self._interaction_timer.isActive():
+                self._interaction_timer.stop()
+                self.plot_tab.canvas.draw_idle()
             return
 
         self.plot_tab.annotation_manager.handle_mouse_release(event)
 
     def clear(self) -> None:
         """Clears the canvas interaction state"""
+        self._spatial_index.clear()
         if self.span_selector is not None:
             if hasattr(self.span_selector, "disconnect_events"):
                 self.span_selector.disconnect_events()

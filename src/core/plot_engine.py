@@ -53,6 +53,10 @@ class PlotEngine:
         self._formatter = PlotFormatter(self)
         self._analytics = PlotAnalyticsRenderer(self)
 
+        matplotlib.rcParams["path.simplify"] = True
+        matplotlib.rcParams["path.simplify_threshold"] = 1.0
+        matplotlib.rcParams["agg.path.chunksize"] = 10000
+
     def get_rendered_plot_type(self, subplot_index: int) -> Optional[str]:
         """Return the plot type currently rendered on the subplot idx"""
         return self.rendered_plot_types.get(subplot_index)

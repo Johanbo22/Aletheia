@@ -1,7 +1,9 @@
 import io
 import logging
+from pathlib import Path
 from typing import Final, TYPE_CHECKING
 
+from matplotlib.artist import Artist
 from PyQt6.QtCore import QSettings
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -19,6 +21,7 @@ logger: logging.Logger = logging.getLogger(__name__)
 DEFAULT_EXPORT_DPI: Final[int] = 300
 CLIPBOARD_IMAGE_FORMAT: Final[str] = "png"
 EXPORT_PREFS_GROUP: Final[str] = "PlotExportPreferences"
+VECTOR_EXPORT_FORMATS: Final[frozenset[str]] = frozenset({"svg", "pdf", "eps", "ps"})
 
 class PlotExportManager:
     """
@@ -152,6 +155,41 @@ class PlotExportManager:
             kwargs["facecolor"] = self.plot_tab.bg_color
         return kwargs
 
+    @staticmethod
+    def _is_vector_export(config: PlotExportConfig) -> bool:
+        """Determine whether the disk export target uses a vector graphics format"""
+        fmt: str = str(config.get("format", "")).strip().lower()
+        if fmt in VECTOR_EXPORT_FORMATS:
+            return True
+
+        filepath: str | None = config.get("filepath")
+        if filepath:
+            return Path(filepath).suffix.lstrip(".").lower() in VECTOR_EXPORT_FORMATS
+        return False
+
+    def _temporarily_disable_rasterization(self) -> list[tuple[Artist, bool]]:
+        """Disable rasterization on all figure artists for vector exports"""
+        saved_states: list[tuple[Artist, bool]] = []
+        figure = self.plot_engine.current_figure
+        if figure is None:
+            return saved_states
+
+        for ax in figure.axes:
+            artists: list[Artist] = list(ax.collections) + list(ax.lines) + list(ax.patches)
+            for artist in artists:
+                was_rasterized: bool = bool(artist.get_rasterized())
+                if was_rasterized:
+                    saved_states.append((artist, was_rasterized))
+                    artist.set_rasterized(False)
+
+        return saved_states
+
+    @staticmethod
+    def _restore_rasterization(saved_states: list[tuple[Artist, bool]]) -> None:
+        """Restore preivously saved artist rasterization states after a vector export"""
+        for artist, was_rasterized in saved_states:
+            artist.set_rasterized(was_rasterized)
+
     def _execute_export(self, config: PlotExportConfig) -> None:
         """Perform file saving with the specified configuration"""
         assert self.plot_engine.current_figure is not None
@@ -164,11 +202,15 @@ class PlotExportManager:
         target_size = (config["width"], config["height"])
 
         hidden_overlays = self._hide_overlay_widgets()
+        saved_raster_states: list[tuple[Artist, bool]] = (
+            self._temporarily_disable_rasterization() if self._is_vector_export(config) else []
+        )
 
         try:
             self.plot_engine.current_figure.set_size_inches(*target_size)
             self.plot_engine.current_figure.savefig(filepath, **kwargs)
         finally:
+            self._restore_rasterization(saved_raster_states)
             self.plot_engine.current_figure.set_size_inches(*original_size)
             self.canvas.draw_idle()
             self._restore_overlay_widgets(hidden_overlays)

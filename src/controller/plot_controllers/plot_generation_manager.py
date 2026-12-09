@@ -118,6 +118,12 @@ class PlotGenerationManager:
         self._pending_data_signature = data_sig
         self._start_prep_worker(active_df, subplot_index, config, animate)
 
+    def _extract_worker_dataframe(
+            self, active_df: pd.DataFrame, config: Dict[str, Any]
+    ) -> pd.DataFrame:
+        """Prepare a shallow dataframe copy for background worker"""
+        return active_df.copy(deep=False)
+
     def _start_prep_worker(
             self, active_df: pd.DataFrame, subplot_index: int, config: Dict[str, Any], animate: bool = True) -> None:
         """Starts the background thread for data preparation"""
@@ -129,8 +135,9 @@ class PlotGenerationManager:
         )
         self.plot_tab._prep_progress_dialog.show()
 
+        worker_df: pd.DataFrame = self._extract_worker_dataframe(active_df, config)
         worker = PlotDataPrepWorker(
-            active_df.copy(), config["plot_type"], config["x_col"],
+            worker_df, config["plot_type"], config["x_col"],
             config["y_cols"], config["quick_filter"]
         )
         worker.setAutoDelete(False)
@@ -446,6 +453,8 @@ class PlotGenerationManager:
             self.plot_tab.canvas_stack.setCurrentWidget(self.plot_tab.canvas)
 
         if not is_fast_render:
+            self.plot_tab.canvas_interaction_manager.invalidate_spatial_index()
+            self.plot_tab._last_gid_artist_count = -1
             self.plot_tab.subplot_manager.update_overlay()
 
         if self.plot_tab.view.add_subplots_check.isChecked():

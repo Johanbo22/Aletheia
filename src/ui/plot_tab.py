@@ -82,6 +82,12 @@ class PlotTab(PlotTabUI):
         self.style_update_timer.setInterval(300)
         self.style_update_timer.timeout.connect(self._fast_render)
 
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(120)
+        self._resize_timer.timeout.connect(self.apply_debounced_canvas_resize)
+        self._last_gid_artist_count: int = -1
+
         self._initialize_default_variables()
 
         # Create canvas and toolbar
@@ -455,6 +461,11 @@ class PlotTab(PlotTabUI):
         if current_figure is None:
             return
 
+        total_artists: int = sum(len(ax.get_children()) for ax in current_figure.axes)
+        if total_artists == self._last_gid_artist_count:
+            return
+        self._last_gid_artist_count = total_artists
+
         seen_gids: set[str] = set()
 
         for ax in current_figure.axes:
@@ -544,11 +555,15 @@ class PlotTab(PlotTabUI):
         Event listener for the a canvas resize event. Used to display the
         correct geometry of the figure canvas upon a resize event.
         """
-        self.subplot_manager.update_overlay(is_resize=True)
-        self.formatting_manager.setup_plot_figure(clear=False)
-
         if hasattr(self, "view_cube") and self.view_cube is not None:
             self._position_view_cube()
+
+        self._resize_timer.start()
+
+    def apply_debounced_canvas_resize(self) -> None:
+        """Apply DPI recalculation overlay geometry sync and redraw after resizing"""
+        self.subplot_manager.update_overlay(is_resize=True)
+        self.formatting_manager.setup_plot_figure(clear=False)
 
         if self.plot_engine.current_figure and self.view:
             figure_width, figure_height = self.plot_engine.current_figure.get_size_inches()
@@ -904,6 +919,8 @@ class PlotTab(PlotTabUI):
 
         self._is_clearing = True
         self.style_update_timer.stop()
+        self.canvas_interaction_manager.invalidate_spatial_index()
+        self._last_gid_artist_count = -1
         self.plot_engine.clear_plot()
 
         self._last_data_signature = None

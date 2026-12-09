@@ -396,7 +396,7 @@ class CustomizationSettingsTab(QWidget):
         layout.addWidget(QLabel("Marker Size:"))
         self.marker_size_spin = QSpinBox()
         self.marker_size_spin.setToolTip("Set the size of the marker")
-        self.marker_size_spin.setRange(2, 20)
+        self.marker_size_spin.setRange(1, 20)
         self.marker_size_spin.setValue(6)
         layout.addWidget(self.marker_size_spin)
 

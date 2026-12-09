@@ -437,8 +437,8 @@ class PlotDataPrepWorker(QRunnable):
     @pyqtSlot()
     def run(self):
         try:
-            self.signals.progress.emit(10, "Copying data...")
-            processed_df = self.df.copy()
+            self.signals.progress.emit(10, "Preparing data...")
+            processed_df = self.df
 
             if self.quick_filter:
                 self.signals.progress.emit(20, f"Applying quick filter: {self.quick_filter}...")
@@ -457,9 +457,13 @@ class PlotDataPrepWorker(QRunnable):
                 processed_df = processed_df.sample(n=MAX_PLOT_POINTS, random_state=42).sort_index()
 
             self.signals.progress.emit(75, "Converting datetime columns...")
+            copied_for_mutation: bool = False
             if self.x_col and self.x_col in processed_df.columns:
                 if self._is_datetime_column(processed_df[self.x_col]):
                     if not pd.api.types.is_datetime64_any_dtype(processed_df[self.x_col]):
+                        if not copied_for_mutation:
+                            processed_df = processed_df.copy()
+                            copied_for_mutation = True
                         processed_df[self.x_col] = pd.to_datetime(processed_df[self.x_col], utc=True, errors="coerce")
                         self.signals.log.emit(f"Converted column '{self.x_col}' to datetime format.")
             if self.y_cols:
@@ -467,6 +471,9 @@ class PlotDataPrepWorker(QRunnable):
                     if y_col and y_col in processed_df.columns:
                         if self._is_datetime_column(processed_df[y_col]):
                             if not pd.api.types.is_datetime64_any_dtype(processed_df[y_col]):
+                                if not copied_for_mutation:
+                                    processed_df = processed_df.copy()
+                                    copied_for_mutation = True
                                 processed_df[y_col] = pd.to_datetime(processed_df[y_col], utc=True, errors="coerce")
                                 self.signals.log.emit(f"Converted column '{y_col}' to datetime format.")
             self.signals.progress.emit(100, "Data preparation complete.")

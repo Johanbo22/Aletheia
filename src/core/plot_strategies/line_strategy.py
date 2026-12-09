@@ -1,6 +1,15 @@
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
+import numpy as np
+from src.core.plot_data_optimizer import (
+    LINE_DECIMATION_THRESHOLD,
+    MAX_INTERACTIVE_LINE_POINTS,
+    decimate_line_indices,
+    should_enable_mpl_picker,
+    should_rasterize,
+)
 from src.core.plot_strategies.base_strategy import BasePlotStrategy
+from src.ui.status_bar import LogLevel
 
 if TYPE_CHECKING:
     from src.core.plot_engine import PlotEngine
@@ -8,6 +17,38 @@ if TYPE_CHECKING:
 
 class LinePlotStrategy(BasePlotStrategy):
     """Strategy for generating Line plots."""
+
+    @staticmethod
+    def _plot_series(
+            engine: "PlotEngine",
+            x_vals: np.ndarray,
+            y_vals: np.ndarray,
+            label: str,
+            base_kwargs: Dict[str, Any],
+    ) -> tuple[int, int]:
+        """Plot a single line series with optional min-max envelope decimation."""
+        total_count: int = min(len(x_vals), len(y_vals))
+        if total_count == 0:
+            return 0, 0
+
+        if total_count > LINE_DECIMATION_THRESHOLD:
+            keep_idx: np.ndarray = decimate_line_indices(y_vals[:total_count], max_points=MAX_INTERACTIVE_LINE_POINTS)
+            x_plot: np.ndarray = x_vals[keep_idx]
+            y_plot: np.ndarray = y_vals[keep_idx]
+        else:
+            x_plot = x_vals[:total_count]
+            y_plot = y_vals[:total_count]
+
+        rendered_count: int = len(x_plot)
+        call_kwargs: Dict[str, Any] = base_kwargs.copy()
+        call_kwargs["label"] = label
+        if should_rasterize(rendered_count):
+            call_kwargs["rasterized"] = True
+        if should_enable_mpl_picker(rendered_count):
+            call_kwargs["picker"] = 5
+
+        engine.current_ax.plot(x_plot, y_plot, **call_kwargs)
+        return rendered_count, total_count
 
     def execute(
         self,
@@ -39,6 +80,9 @@ class LinePlotStrategy(BasePlotStrategy):
         if marker in (None, ""):
             kwargs.pop("marker", None)
 
+        rendered_total: int = 0
+        raw_total: int = 0
+
         if axes_flipped:
             if hue:
                 groups = df[hue].unique()
@@ -46,21 +90,29 @@ class LinePlotStrategy(BasePlotStrategy):
 
                 for i, group in enumerate(groups):
                     mask = (df[hue] == group) & df[x_col].notna()
-                    if colors: kwargs["color"] = colors[i]
+                    grp_kwargs = kwargs.copy()
+                    if colors:
+                        grp_kwargs["color"] = colors[i]
                     for col in y_cols:
-                        engine.current_ax.plot(
-                            df.loc[mask, col], df.loc[mask, x_col],
-                            label=f"{col} - {group}", picker=5, **kwargs
+                        rn, tn = self._plot_series(
+                            engine, df.loc[mask, col].to_numpy(), df.loc[mask, x_col].to_numpy(),
+                            f"{col} - {group}", grp_kwargs
                         )
+                        rendered_total += rn
+                        raw_total += tn
             else:
                 colors = engine._get_colors_from_cmap(cmap_name, len(y_cols))
+                mask = df[x_col].notna()
                 for i, col in enumerate(y_cols):
-                    mask = df[x_col].notna()
-                    if colors: kwargs["color"] = colors[i]
-                    engine.current_ax.plot(
-                        df.loc[mask, col], df.loc[mask, x_col],
-                        label=col, picker=5, **kwargs
+                    col_kwargs = kwargs.copy()
+                    if colors:
+                        col_kwargs["color"] = colors[i]
+                    rn, tn = self._plot_series(
+                        engine, df.loc[mask, col].to_numpy(), df.loc[mask, x_col].to_numpy(),
+                        col, col_kwargs
                     )
+                    rendered_total += rn
+                    raw_total += tn
 
             engine._helper_apply_flipped_labels(plot_tab, x_col, y_cols, font_family)
             if len(y_cols) > 1 or hue:
@@ -80,21 +132,35 @@ class LinePlotStrategy(BasePlotStrategy):
 
                 for i, group in enumerate(groups):
                     mask = (df[hue] == group) & df[x_col].notna()
-                    if colors: kwargs["color"] = colors[i]
+                    grp_kwargs = kwargs.copy()
+                    if colors:
+                        grp_kwargs["color"] = colors[i]
                     for col in y_cols:
-                        engine.current_ax.plot(
-                            df.loc[mask, x_col], df.loc[mask, col],
-                            label=f"{col} - {group}", picker=5, **kwargs
+                        rn, tn = self._plot_series(
+                            engine, df.loc[mask, x_col].to_numpy(), df.loc[mask, col].to_numpy(),
+                            f"{col} - {group}", grp_kwargs
                         )
+                        rendered_total += rn
+                        raw_total += tn
             else:
                 colors = engine._get_colors_from_cmap(cmap_name, len(y_cols))
+                mask = df[x_col].notna()
                 for i, col in enumerate(y_cols):
-                    mask = df[x_col].notna()
-                    if colors: kwargs["color"] = colors[i]
-                    engine.current_ax.plot(
-                        df.loc[mask, x_col], df.loc[mask, col],
-                        label=col, picker=5, **kwargs
+                    col_kwargs = kwargs.copy()
+                    if colors:
+                        col_kwargs["color"] = colors[i]
+                    rn, tn = self._plot_series(
+                        engine, df.loc[mask, x_col].to_numpy(), df.loc[mask, col].to_numpy(),
+                        col, col_kwargs
                     )
+                    rendered_total += rn
+                    raw_total += tn
+
+            if rendered_total < raw_total:
+                plot_tab.status_bar.log(
+                    f"Display optimized: rendering {rendered_total:,} envelope points from {raw_total:,} rows",
+                    LogLevel.INFO
+                )
 
             ax2 = None
             if secondary_y:

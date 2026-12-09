@@ -1,5 +1,16 @@
 from typing import Any, Dict, List, TYPE_CHECKING
 
+import numpy as np
+import pandas as pd
+from src.core.plot_data_optimizer import (
+    MAX_INTERACTIVE_SCATTER_POINTS,
+    SCATTER_DECIMATION_THRESHOLD,
+    allocate_group_budgets,
+    decimate_scatter_indices,
+    should_enable_mpl_picker,
+    should_rasterize,
+)
+
 from src.core.plot_engine import PlotEngine
 from src.core.plot_strategies.base_strategy import BasePlotStrategy
 from src.ui.plot_tab import PlotTab
@@ -10,6 +21,65 @@ if TYPE_CHECKING:
     from src.ui.plot_tab import PlotTab
 
 class ScatterPlotStrategy(BasePlotStrategy):
+
+    @staticmethod
+    def _compute_marker_sizes(
+            size_series: pd.Series,
+            s_min_global: float,
+            s_max_global: float,
+            size_min: float,
+            size_max: float,
+    ) -> float | np.ndarray:
+        """Normalize size column values into Matplotlib scatter marker areas."""
+        if s_min_global == s_max_global or pd.isna(s_min_global):
+            return size_min
+        return size_min + (size_max - size_min) * (size_series.to_numpy() - s_min_global) / (
+                s_max_global - s_min_global
+        )
+
+    def _scatter_subset(
+            self,
+            engine: "PlotEngine",
+            sub_df: pd.DataFrame,
+            cols: tuple[str, str, str | None],
+            size_bounds: tuple[float, float, float, float],
+            max_points: int,
+            scatter_kwargs: Dict[str, Any],
+    ) -> tuple[int, int]:
+        """Render a scatter subset with optional spatial thinning and rasterization."""
+        real_x, real_y, size_col = cols
+        s_min_global, s_max_global, size_min, size_max = size_bounds
+        total_count: int = len(sub_df)
+        if total_count == 0:
+            return 0, 0
+
+        x_arr: np.ndarray = sub_df[real_x].to_numpy()
+        y_arr: np.ndarray = sub_df[real_y].to_numpy()
+
+        if total_count > max_points or total_count > SCATTER_DECIMATION_THRESHOLD:
+            keep_idx: np.ndarray = decimate_scatter_indices(x_arr, y_arr, max_points=max_points)
+            x_plot: np.ndarray = x_arr[keep_idx]
+            y_plot: np.ndarray = y_arr[keep_idx]
+            plot_df: pd.DataFrame = sub_df.iloc[keep_idx]
+        else:
+            x_plot = x_arr
+            y_plot = y_arr
+            plot_df = sub_df
+
+        rendered_count: int = len(x_plot)
+        call_kwargs: Dict[str, Any] = scatter_kwargs.copy()
+        if size_col and size_col in plot_df.columns:
+            call_kwargs["s"] = self._compute_marker_sizes(
+                plot_df[size_col], s_min_global, s_max_global, size_min, size_max
+            )
+
+        if should_rasterize(rendered_count):
+            call_kwargs["rasterized"] = True
+        if should_enable_mpl_picker(rendered_count):
+            call_kwargs["picker"] = 5
+
+        engine.current_ax.scatter(x_plot, y_plot, **call_kwargs)
+        return rendered_count, total_count
 
     def execute(self, engine: PlotEngine, plot_tab: PlotTab, x_col: str, y_cols: List[str], axes_flipped: bool,
                 font_family: str, plot_kwargs: Dict[str, Any], general_kwargs: Dict[str, Any]) -> str | None:
@@ -42,40 +112,44 @@ class ScatterPlotStrategy(BasePlotStrategy):
 
         real_x = y_col if axes_flipped else x_col
         real_y = x_col if axes_flipped else y_col
+        size_bounds: tuple[float, float, float, float] = (s_min_global, s_max_global, size_min, size_max)
+        cols: tuple[str, str, str | None] = (real_x, real_y, size_col)
+
+        rendered_total: int = 0
+        raw_total: int = 0
 
         if hue:
-            groups = df[hue].unique()
+            valid_df = df.loc[df[real_x].notna() & df[real_y].notna()]
+            groups = valid_df[hue].unique()
             colors = engine._get_colors_from_cmap(cmap_name, len(groups))
+            group_frames: list[pd.DataFrame] = [valid_df.loc[valid_df[hue] == grp] for grp in groups]
+            budgets: list[int] = allocate_group_budgets(
+                [len(frame) for frame in group_frames], MAX_INTERACTIVE_SCATTER_POINTS
+            )
 
-            for i, group in enumerate(groups):
-                mask = (df[hue] == group) & df[real_x].notna() & df[real_y].notna()
+            for i, (group, grp_df, budget) in enumerate(zip(groups, group_frames, budgets)):
+                grp_kwargs = kwargs.copy()
                 if colors:
-                    kwargs["color"] = colors[i]
-
-                if size_col and size_col in df.columns:
-                    s_data = df.loc[mask, size_col]
-                    if s_min_global == s_max_global or pd.isna(s_min_global):
-                        kwargs["s"] = size_min
-                    else:
-                        kwargs["s"] = size_min + (size_max - size_min) * (s_data - s_min_global) / (
-                                s_max_global - s_min_global)
-
-                engine.current_ax.scatter(df.loc[mask, real_x], df.loc[mask, real_y], label=str(group), picker=5,
-                                          **kwargs)
+                    grp_kwargs["color"] = colors[i]
+                grp_kwargs["label"] = str(group)
+                rendered_n, total_n = self._scatter_subset(
+                    engine, grp_df, cols, size_bounds, budget, grp_kwargs
+                )
+                rendered_total += rendered_n
+                raw_total += total_n
         else:
             if cmap_name:
                 kwargs["cmap"] = cmap_name
-            mask = df[real_x].notna() & df[real_y].notna()
+            valid_df = df.loc[df[real_x].notna() & df[real_y].notna()]
+            rendered_total, raw_total = self._scatter_subset(
+                engine, valid_df, cols, size_bounds, MAX_INTERACTIVE_SCATTER_POINTS, kwargs
+            )
 
-            if size_col and size_col in df.columns:
-                s_data = df.loc[mask, size_col]
-                if s_min_global == s_max_global or pd.isna(s_min_global):
-                    kwargs["s"] = size_min
-                else:
-                    kwargs["s"] = size_min + (size_max - size_min) * (s_data - s_min_global) / (
-                            s_max_global - s_min_global)
-
-            engine.current_ax.scatter(df.loc[mask, real_x], df.loc[mask, real_y], picker=5, **kwargs)
+        if rendered_total < raw_total:
+            plot_tab.status_bar.log(
+                f"Display optimized: rendering {rendered_total:,} representative points from {raw_total:,} rows (outliers preserved)",
+                LogLevel.INFO,
+            )
 
         ax2 = None
         if not axes_flipped and secondary_y:

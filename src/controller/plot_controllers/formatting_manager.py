@@ -1,6 +1,8 @@
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
 import matplotlib.pyplot as plt
+from matplotlib.collections import PathCollection
+from matplotlib.markers import MarkerStyle
 
 from src.controller.plot_controllers.tick_formatting_manager import TickFormattingManager
 from src.core.global_signals import ToastLevel, global_signals
@@ -409,16 +411,30 @@ class PlotFormattingManager:
 
     def _apply_collection_customizations(self, alpha: float) -> None:
         """Applies styling to collection objects like scatter plots"""
+        marker_size: int = self.plot_tab.view.marker_size_spin.value()
+        marker_text: str = self.plot_tab.view.marker_combo.currentText()
+        effective_marker: str = "o" if marker_text == "None" else marker_text
+        edge_width: float = self.plot_tab.view.marker_edge_width_spin.value()
+        marker_style: MarkerStyle = MarkerStyle(effective_marker)
+        marker_path = marker_style.get_path().transformed(marker_style.get_transform())
+
         for collection in self.plot_tab.plot_engine.current_ax.collections:
             gid = collection.get_gid()
             if gid and (gid in ["confidence_interval", "error_bar"] or str(gid).startswith("ref_line") or str(
                     gid).startswith("ref_span")):
                 continue
+
             collection.set_alpha(alpha)
             if self.plot_tab.marker_color:
                 collection.set_facecolor(self.plot_tab.marker_color)
             if self.plot_tab.marker_edge_color:
                 collection.set_edgecolor(self.plot_tab.marker_edge_color)
+
+            if isinstance(collection, PathCollection) and len(collection.get_offsets()) > 0:
+                if len(collection.get_sizes()) <= 1:
+                    collection.set_sizes([float(marker_size ** 2)])
+                collection.set_paths([marker_path])
+                collection.set_linewidth(edge_width)
 
     def _apply_bar_customizations(self, alpha: float) -> None:
         """Applies styling to bar plots based on user settings"""
