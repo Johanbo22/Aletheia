@@ -156,6 +156,7 @@ class PlotTab(PlotTabUI):
         self.editor_button.clicked.connect(self.script_manager.open_script_editor)
         self.clear_button.clicked.connect(self.clear)
         self.save_plot_button.clicked.connect(self.export_manager.save_plot_image)
+        self.copy_plot_button.clicked.connect(self.export_manager.copy_plot_to_clipboard)
         self.view.reset_button.clicked.connect(self.reset_settings_with_prompt)
         self.shortcut_button.clicked.connect(self._show_shortcut_dialog)
 

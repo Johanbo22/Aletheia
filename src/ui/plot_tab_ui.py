@@ -63,6 +63,15 @@ class PlotTabUI(QWidget):
         self.toolbar.addWidget(spacer)
 
         is_mac = sys.platform == "darwin"
+        copy_shortcut_label = "⌘+Shift+C" if is_mac else "Ctrl+Shift+C"
+
+        self.copy_plot_button = QToolButton()
+        self.copy_plot_button.setObjectName("CopyPlotToolbarButton")
+        self.copy_plot_button.setIcon(IconBuilder.build(IconType.Copy))
+        self.copy_plot_button.setShortcut(QKeySequence("Ctrl+Shift+C"))
+        self.copy_plot_button.setToolTip(f"Copy plot image to clipboard ({copy_shortcut_label})")
+        self.toolbar.addWidget(self.copy_plot_button)
+
         icon_name = "macOSCmdLogo.svg" if is_mac else "windows_logo.svg"
         icon_path = Path.cwd() / "icons" / icon_name
 

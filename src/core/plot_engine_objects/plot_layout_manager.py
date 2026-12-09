@@ -91,7 +91,7 @@ class PlotLayoutManager:
 
         self._remove_axis_colorbars(self.engine.current_ax)
 
-        self.engine.current_ax.set_axes_locator = None
+        self.engine.current_ax.set_axes_locator(None)
         self.engine.current_ax.clear()
         self.engine.current_plot_type = None
         if self.engine.current_ax in self.engine.axes_flat:

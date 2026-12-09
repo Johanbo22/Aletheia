@@ -72,6 +72,7 @@ class ShortcutViewerDialog(QDialog):
         return [
             ("Generate Plot", f"{ctrl} + Return", "Re-render the visualization"),
             ("Save Plot", f"{ctrl} + Alt + S", "Export the plot to a file"),
+            ("Copy Plot", f"{ctrl} + Shift + C", "Copy the current plot image to system clipboard"),
             ("Pan Axes", "Middle Click + Drag", "Move around the plot canvas"),
             ("Select points", "Left Click + Drag", "Mark a selection of data"),
             ("Zoom In", "Scroll Up on the mouse wheel", "Zoom in to the canvas"),
