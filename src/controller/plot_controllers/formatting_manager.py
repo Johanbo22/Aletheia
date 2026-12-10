@@ -6,6 +6,7 @@ from matplotlib.markers import MarkerStyle
 
 from src.controller.plot_controllers.tick_formatting_manager import TickFormattingManager
 from src.core.global_signals import ToastLevel, global_signals
+from src.core.plot_engine_objects.legend_placement import ResolvedLegendPlacement, resolve_legend_placement
 from src.ui.status_bar import LogLevel
 
 if TYPE_CHECKING:
@@ -524,8 +525,16 @@ class PlotFormattingManager:
                 if custom_labels[i]:
                     labels[i] = custom_labels[i]
 
+        has_secondary_y: bool = self.plot_tab.plot_engine.secondary_ax is not None
+        has_title: bool = bool(self.plot_tab.plot_engine.current_ax.get_title().strip())
+        placement: ResolvedLegendPlacement = resolve_legend_placement(
+            self.plot_tab.view.legend_loc_combo.currentText(),
+            has_secondary_y=has_secondary_y,
+            has_title=has_title
+        )
+
         legend_kwargs = {
-            "loc"           : self.plot_tab.view.legend_loc_combo.currentText(),
+            "loc"           : placement.loc,
             "fontsize"      : self.plot_tab.view.legend_size_spin.value(),
             "title_fontsize": self.plot_tab.view.legend_title_size_spin.value(),
             "ncol"          : self.plot_tab.view.legend_columns_spin.value(),
@@ -537,6 +546,10 @@ class PlotFormattingManager:
             "facecolor"     : self.plot_tab.legend_bg_color,
             "edgecolor"     : self.plot_tab.legend_edge_color
         }
+        if placement.bbox_to_anchor is not None:
+            legend_kwargs["bbox_to_anchor"] = placement.bbox_to_anchor
+        if placement.borderaxespad is not None:
+            legend_kwargs["borderaxespad"] = placement.borderaxespad
 
         try:
             legend = self.plot_tab.plot_engine.current_ax.legend(handles, labels, **legend_kwargs)

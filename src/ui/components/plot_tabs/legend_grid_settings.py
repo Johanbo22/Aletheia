@@ -2,6 +2,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QComboBox, QDoubleSpinBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, \
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget
 
+from src.core.plot_engine_objects.legend_placement import LEGEND_PLACEMENT_OPTIONS
 from src.ui.widgets import ToggleSwitch
 
 class LegendGridSettingstab(QWidget):
@@ -28,42 +29,44 @@ class LegendGridSettingstab(QWidget):
         scroll_layout.addStretch()
         scroll.setWidget(scroll_widget)
         main_layout.addWidget(scroll)
-    
+
     def _setup_legend_config_group(self, parent_layout: QVBoxLayout) -> None:
         group = QGroupBox("Legend")
         layout = QVBoxLayout()
-        
+
         self.legend_check = ToggleSwitch("Show Legend")
         self.legend_check.setToolTip("Toggle the visibility of the legend")
         self.legend_check.setChecked(False)
         layout.addWidget(self.legend_check)
-        
+
         self.legend_tab_widget = QTabWidget()
         self.legend_tab_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.legend_tab_widget.setVisible(False)
-        
+
         self.legend_check.toggled.connect(self.legend_tab_widget.setVisible)
-        
+
         layout_tab = QWidget()
         layout_tab_layout = QVBoxLayout(layout_tab)
-        
+
         layout_tab_layout.addWidget(QLabel("Legend Placement:"))
         self.legend_loc_combo = QComboBox()
         self.legend_loc_combo.setToolTip(
-            "Determine the placement of the legend on the canvas.\n'Best' calculates the most optimal position based on what is drawn")
-        self.legend_loc_combo.addItems(['best', 'upper right', 'upper left', 'lower left', 'lower right', 
-            'right', 'center left', 'center right', 'lower center', 'upper center', 'center'])
+            "Determine the placement of the legend on the canvas.\n"
+            "'best' calculates the most optimal placement inside the axes.\n"
+            "'outside' options anchor the legend outside the plot frame so it does not cover data."
+        )
+        self.legend_loc_combo.addItems(LEGEND_PLACEMENT_OPTIONS)
         layout_tab_layout.addWidget(self.legend_loc_combo)
-        
+
         legend_title_row_layout = QHBoxLayout()
-        
+
         title_col_layout = QVBoxLayout()
         title_col_layout.addWidget(QLabel("Legend Title:"))
         self.legend_title_input = QLineEdit()
         self.legend_title_input.setToolTip("Enter the text for the legend title")
         self.legend_title_input.setPlaceholderText("Enter legend title")
         title_col_layout.addWidget(self.legend_title_input)
-        
+
         size_col_layout = QVBoxLayout()
         size_col_layout.addWidget(QLabel("Title Font Size:"))
         self.legend_title_size_spin = QSpinBox()
@@ -71,14 +74,14 @@ class LegendGridSettingstab(QWidget):
         self.legend_title_size_spin.setRange(5, 50)
         self.legend_title_size_spin.setValue(12)
         size_col_layout.addWidget(self.legend_title_size_spin)
-        
+
         legend_title_row_layout.addLayout(title_col_layout)
         legend_title_row_layout.addLayout(size_col_layout)
-        
+
         layout_tab_layout.addLayout(legend_title_row_layout)
-        
+
         custom_label_row_layout = QHBoxLayout()
-        
+
         labels_input_layout = QVBoxLayout()
         labels_input_layout.addWidget(QLabel("Custom Labels:"))
         self.legend_labels_input = QLineEdit()
@@ -86,7 +89,7 @@ class LegendGridSettingstab(QWidget):
             "Add custom labels to the legend objects.\nUse semicolons to separate labels.")
         self.legend_labels_input.setPlaceholderText("E.g. Group A; Group B; Group C")
         labels_input_layout.addWidget(self.legend_labels_input)
-        
+
         label_size_layout = QVBoxLayout()
         label_size_layout.addWidget(QLabel("Labels Font Size:"))
         self.legend_size_spin = QSpinBox()
@@ -94,19 +97,19 @@ class LegendGridSettingstab(QWidget):
         self.legend_size_spin.setRange(5, 50)
         self.legend_size_spin.setValue(10)
         label_size_layout.addWidget(self.legend_size_spin)
-        
+
         custom_label_row_layout.addLayout(labels_input_layout)
         custom_label_row_layout.addLayout(label_size_layout)
-        
+
         layout_tab_layout.addLayout(custom_label_row_layout)
-        
+
         layout_tab_layout.addWidget(QLabel("Number of Columns:"))
         self.legend_columns_spin = QSpinBox()
         self.legend_columns_spin.setToolTip("Determine the amount of columns to use to order the legend entries")
         self.legend_columns_spin.setRange(1, 5)
         self.legend_columns_spin.setValue(1)
         layout_tab_layout.addWidget(self.legend_columns_spin)
-        
+
         layout_tab_layout.addWidget(QLabel("Column Spacing"))
         self.legend_colspace_spin = QDoubleSpinBox()
         self.legend_colspace_spin.setToolTip("Set the amount of space inbetween the columns of legend entries")
@@ -114,24 +117,24 @@ class LegendGridSettingstab(QWidget):
         self.legend_colspace_spin.setValue(1.0)
         self.legend_colspace_spin.setSingleStep(0.1)
         layout_tab_layout.addWidget(self.legend_colspace_spin)
-        
+
         layout_tab_layout.addStretch()
         self.legend_tab_widget.addTab(layout_tab, "Layout and Text")
-        
+
         # Box styling options
         box_tab = QWidget()
         box_layout = QVBoxLayout(box_tab)
-        
+
         self.legend_frame_check = ToggleSwitch("Show Frame")
         self.legend_frame_check.setToolTip("Toggle the visibility of the outer frame of the legend box")
         self.legend_frame_check.setChecked(True)
         box_layout.addWidget(self.legend_frame_check)
-        
+
         self.legend_fancybox_check = ToggleSwitch("Fancy Box")
         self.legend_fancybox_check.setToolTip("Toggle to set the corners of the legend to be rounded")
         self.legend_fancybox_check.setChecked(False)
         box_layout.addWidget(self.legend_fancybox_check)
-        
+
         self.legend_shadow_check = ToggleSwitch("Show Shadow")
         self.legend_shadow_check.setToolTip("Toggle the visibility of a drop shadow of the legend frame.")
         self.legend_shadow_check.setChecked(False)
@@ -169,7 +172,7 @@ class LegendGridSettingstab(QWidget):
         self.legend_edge_width_spin.setValue(1.0)
         self.legend_edge_width_spin.setSingleStep(0.1)
         box_layout.addWidget(self.legend_edge_width_spin)
-        
+
         box_layout.addWidget(QLabel("Box Alpha:"))
         self.legend_alpha_slider = QSlider(Qt.Orientation.Horizontal)
         self.legend_alpha_slider.setToolTip(
@@ -177,17 +180,16 @@ class LegendGridSettingstab(QWidget):
         self.legend_alpha_slider.setRange(10, 100)
         self.legend_alpha_slider.setValue(100)
         box_layout.addWidget(self.legend_alpha_slider)
-        
+
         self.legend_alpha_label = QLabel("100%")
         box_layout.addWidget(self.legend_alpha_label)
-        
+
         box_layout.addStretch()
         self.legend_tab_widget.addTab(box_tab, "Legend Style")
-        
+
         layout.addWidget(self.legend_tab_widget)
         group.setLayout(layout)
         parent_layout.addWidget(group)
-
 
     def _setup_gridlines_group(self, parent_layout: QVBoxLayout) -> None:
         group = QGroupBox("Gridlines")
@@ -235,7 +237,7 @@ class LegendGridSettingstab(QWidget):
         self.global_grid_linewidth_spin.setValue(0.8)
         self.global_grid_linewidth_spin.setSingleStep(0.1)
         global_layout.addWidget(self.global_grid_linewidth_spin)
-        
+
         global_layout.addWidget(QLabel("Grid Color:"))
         global_color_layout = QHBoxLayout()
         self.global_grid_color_button = QPushButton("Choose Color", parent=self)
@@ -266,7 +268,7 @@ class LegendGridSettingstab(QWidget):
         self.grid_axis_tab = QTabWidget()
         self.grid_axis_tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.grid_axis_tab.setVisible(False)
-        
+
         self.independent_grid_check.toggled.connect(self.grid_axis_tab.setVisible)
         self.independent_grid_check.toggled.connect(
             lambda checked: self.global_grid_group.setVisible(not checked)
@@ -275,16 +277,16 @@ class LegendGridSettingstab(QWidget):
         # X-Axis Tab
         x_grid_tab = QWidget()
         x_grid_layout = QVBoxLayout(x_grid_tab)
-        
+
         self.x_major_grid_check, self.x_major_grid_style_combo, self.x_major_grid_linewidth_spin, \
-        self.x_major_grid_color_button, self.x_major_grid_color_label, self.x_major_grid_alpha_slider, \
-        self.x_major_grid_alpha_label = self._create_grid_config_ui(
+            self.x_major_grid_color_button, self.x_major_grid_color_label, self.x_major_grid_alpha_slider, \
+            self.x_major_grid_alpha_label = self._create_grid_config_ui(
             "X-axis Major Gridlines", True, 0, 0.8, "Gray", 75, x_grid_layout
         )
 
         self.x_minor_grid_check, self.x_minor_grid_style_combo, self.x_minor_grid_linewidth_spin, \
-        self.x_minor_grid_color_button, self.x_minor_grid_color_label, self.x_minor_grid_alpha_slider, \
-        self.x_minor_grid_alpha_label = self._create_grid_config_ui(
+            self.x_minor_grid_color_button, self.x_minor_grid_color_label, self.x_minor_grid_alpha_slider, \
+            self.x_minor_grid_alpha_label = self._create_grid_config_ui(
             "X-axis Minor Gridlines", False, 3, 0.5, "Light Gray", 30, x_grid_layout
         )
         x_grid_layout.addStretch()
@@ -293,16 +295,16 @@ class LegendGridSettingstab(QWidget):
         # Y-Axis Tab
         y_grid_tab = QWidget()
         y_grid_layout = QVBoxLayout(y_grid_tab)
-        
+
         self.y_major_grid_check, self.y_major_grid_style_combo, self.y_major_grid_linewidth_spin, \
-        self.y_major_grid_color_button, self.y_major_grid_color_label, self.y_major_grid_alpha_slider, \
-        self.y_major_grid_alpha_label = self._create_grid_config_ui(
+            self.y_major_grid_color_button, self.y_major_grid_color_label, self.y_major_grid_alpha_slider, \
+            self.y_major_grid_alpha_label = self._create_grid_config_ui(
             "Y-Axis Major Gridlines", True, 0, 0.8, "Gray", 75, y_grid_layout
         )
 
         self.y_minor_grid_check, self.y_minor_grid_style_combo, self.y_minor_grid_linewidth_spin, \
-        self.y_minor_grid_color_button, self.y_minor_grid_color_label, self.y_minor_grid_alpha_slider, \
-        self.y_minor_grid_alpha_label = self._create_grid_config_ui(
+            self.y_minor_grid_color_button, self.y_minor_grid_color_label, self.y_minor_grid_alpha_slider, \
+            self.y_minor_grid_alpha_label = self._create_grid_config_ui(
             "Y-Axis Minor Gridlines", False, 3, 0.5, "Light Gray", 30, y_grid_layout
         )
         y_grid_layout.addStretch()
@@ -317,8 +319,8 @@ class LegendGridSettingstab(QWidget):
         parent_layout.addWidget(group)
 
     def _create_grid_config_ui(
-        self, title: str, default_check: bool, default_style_idx: int, 
-        default_width: float, default_color: str, default_alpha: int, parent_layout: QVBoxLayout
+            self, title: str, default_check: bool, default_style_idx: int,
+            default_width: float, default_color: str, default_alpha: int, parent_layout: QVBoxLayout
     ) -> tuple:
         group = QGroupBox(title)
         layout = QVBoxLayout()

@@ -14,6 +14,11 @@ from typing import Any, Callable, Dict, List, Set
 import pandas as pd
 
 from resources.version import APPLICATION_NAME
+from src.core.plot_engine_objects.legend_placement import (
+LegendPlacement,
+ResolvedLegendPlacement,
+resolve_legend_placement
+)
 
 class CodeExporter:
     """
@@ -1165,7 +1170,15 @@ class CodeExporter:
         if self._get_cfg(config, "legend.enabled", False):
             # Legend basic configuration
             custom_labels_str = self._get_cfg(config, "legend.custom_labels", "").strip()
-            loc = self._clean_value(self._get_cfg(config, "legend.location", "best"))
+            raw_loc = str(self._get_cfg(config, "legend.location", LegendPlacement.BEST.value))
+            has_secondary_y = bool(self._get_cfg(config, "basic.secondary_y_enabled", False))
+            has_title = bool(self._get_cfg(config, "appearance.title.enabled", True))
+            placement: ResolvedLegendPlacement = resolve_legend_placement(
+                raw_loc,
+                has_secondary_y=has_secondary_y,
+                has_title=has_title
+            )
+            loc = self._clean_value(placement.loc)
             title = self._clean_value(self._get_cfg(config, "legend.title", ""))
             
             # Styling configuration
@@ -1186,7 +1199,7 @@ class CodeExporter:
                 "    handles, labels = ax.get_legend_handles_labels()"
             ])
             
-            if self._get_cfg(config, "basic.secondary_y_enabled"):
+            if has_secondary_y:
                 lines.extend([
                     "    try:",
                     "        h2, l2 = ax2.get_legend_handles_labels()",
@@ -1205,9 +1218,7 @@ class CodeExporter:
                     "            labels[i] = custom_labels[i]"
                 ])
 
-            lines.extend([
-                "    if handles:",
-                "        leg_kwargs = {",
+            leg_kwarg_lines: list[str] = [
                 f"            'loc': {loc},",
                 f"            'title': {title},",
                 f"            'fontsize': {fontsize},",
@@ -1219,13 +1230,22 @@ class CodeExporter:
                 f"            'shadow': {shadow},",
                 f"            'framealpha': {framealpha},",
                 f"            'facecolor': {facecolor},",
-                f"            'edgecolor': {edgecolor}",
+                f"            'edgecolor': {edgecolor},",
+            ]
+            if placement.bbox_to_anchor is not None:
+                leg_kwarg_lines.append(f"            'bbox_to_anchor': {placement.bbox_to_anchor},")
+            if placement.borderaxespad is not None:
+                leg_kwarg_lines.append(f"            'borderaxespad': {placement.borderaxespad},")
+            lines.extend([
+                "    if handles:",
+                "        leg_kwargs = {",
+                *leg_kwarg_lines,
                 "        }",
                 "        leg = ax.legend(handles, labels, **leg_kwargs)",
                 "        if leg and leg.get_frame():",
                 f"            leg.get_frame().set_linewidth({edgewidth})"
             ])
-            
+
         return lines
 
     def _generate_secondary_plot(self, config: Dict[str, Any], x_col: str) -> List[str]:
