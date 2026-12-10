@@ -14,8 +14,8 @@ from matplotlib.patches import Rectangle
 from matplotlib.widgets import SpanSelector
 
 from src.controller.plot_controllers.spatial_hit_index import (
-SPATIAL_INDEX_MIN_POINTS,
-SpatialHitIndex
+    SPATIAL_INDEX_MIN_POINTS,
+    SpatialHitIndex
 )
 from src.ui.status_bar import LogLevel
 from src.ui.widgets.ViewCubeWidget import ViewCubeWidget
@@ -80,6 +80,12 @@ class CanvasInteractionManager:
         self._animation_frame_count: int = 0
         self._target_azimuth: float = 0.0
         self._target_elevation: float = 0.0
+        self._pending_camera_angles: Optional[Tuple[float, float]] = None
+
+        self._view_cube_sync_timer: QTimer = QTimer()
+        self._view_cube_sync_timer.setSingleShot(True)
+        self._view_cube_sync_timer.setInterval(INTERACTION_DRAW_THROTTLE_MS)
+        self._view_cube_sync_timer.timeout.connect(self._flush_view_cube_preview)
 
         self._connect_canvas_events()
 
@@ -110,6 +116,8 @@ class CanvasInteractionManager:
         """Handles the drawing on canvas to link data points using brush selection feature"""
         if not self.plot_tab.plot_engine.current_ax:
             return
+
+        self._sync_view_cube_from_plot()
 
         if self.plot_tab.current_plot_type_name not in SUPPORTED_SPAN_PLOT_TYPES:
             self.clear()
@@ -367,7 +375,12 @@ class CanvasInteractionManager:
         self.plot_tab.view.annotation_y_spin.setValue(bounded_y)
 
     def on_mouse_move(self, event: MouseEvent) -> None:
-        """Handles middle-click mouse panning and tooltips"""
+        """
+        Handles middle-click mouse panning, live 3D ViewCube sync and tooltips
+        """
+        if event.button is not None:
+            self._sync_view_cube_from_plot()
+
         if not event.inaxes:
             self._tooltip_timer.stop()
             if QToolTip.isVisible():
@@ -405,7 +418,7 @@ class CanvasInteractionManager:
         """Trigger tooltip display once moouse movement stops"""
         if self._pan_axes is not None or self.plot_tab.annotation_manager.dragged_annotation is not None:
             return
-        
+
         if self._last_hover_event is not None and self._last_hover_event.inaxes:
             self._show_data_tooltip(self._last_hover_event)
 
@@ -434,7 +447,7 @@ class CanvasInteractionManager:
                 if hit is not None:
                     return f"X: {xdata[hit.index]}\nY: {line.get_ydata()[hit.index]}"
                 continue
-            
+
             contains, index_dict = line.contains(event)
             indices = index_dict.get("ind", [])
             if not contains or len(indices) == 0:
@@ -457,7 +470,7 @@ class CanvasInteractionManager:
                     if hit is not None:
                         return f"X: {hit.x_data}\nY: {hit.y_data}"
                     continue
-            
+
             contains, index_dict = collection.contains(event)
             indices = index_dict.get("ind", [])
             if not contains or len(indices) == 0:
@@ -501,41 +514,74 @@ class CanvasInteractionManager:
                 self.span_selector.set_visible(False)
 
     def setup_view_cube(self, view_cube: "ViewCubeWidget") -> None:
-
+        """Connect ViewCube signals and sync orientation from plot"""
         self.view_cube = view_cube
         view_cube.view_angle_changed.connect(self._on_view_cube_angle_changed)
+        view_cube.viewAnglePreviewChanged.connect(self._on_view_cube_drag_preview)
 
         self._sync_view_cube_from_plot()
 
     def _sync_view_cube_from_plot(self) -> None:
-        """Updates the ViewCube angles to match the plot orientaiton"""
-        if self.view_cube is None:
+        """Updates the ViewCube angles to match the current 3D plot orientation"""
+        if self.view_cube is None or self.view_cube.is_dragging or self._angle_animation is not None:
             return
 
         ax = self.plot_tab.plot_engine.current_ax
         if ax is None or not hasattr(ax, "azim"):
             return
 
-        azim = getattr(ax, "azim", -60)
-        elev = getattr(ax, "elev", 30)
+        azim: float = float(getattr(ax, "azim", -60))
+        elev: float = float(getattr(ax, "elev", 30))
 
         self.view_cube.set_angles(azim, elev, emit_signal=False)
+        self._target_azimuth = azim % 360
+        self._target_elevation = max(-90.0, min(90.0, elev))
+
+    def _on_view_cube_drag_preview(self, azimuth: float, elevation: float) -> None:
+        """Coalesce camera angles updates while dragging the ViewCube"""
+        if self._angle_animation is not None:
+            self._angle_animation.stop()
+            self._angle_animation = None
+
+        normalized_azimuth: float = azimuth % 360
+        clamped_elevation: float = max(-90.0, min(90.0, elevation))
+        self._pending_camera_angles = (normalized_azimuth, clamped_elevation)
+        self._target_azimuth = normalized_azimuth
+        self._target_elevation = clamped_elevation
+
+        if not self._view_cube_sync_timer.isActive():
+            self._view_cube_sync_timer.start()
+
+    def _flush_view_cube_preview(self) -> None:
+        """Apply the latest ViewCube angles to the 3D plot"""
+        if self._pending_camera_angles is None:
+            return
+
+        azimuth, elevation = self._pending_camera_angles
+        self._pending_camera_angles = None
+        self._apply_camera_angles(azimuth, elevation)
 
     def _on_view_cube_angle_changed(self, azimuth: float, elevation: float) -> None:
         """
-        Handle angle change from ViewCube
+        Handle final angle change from ViewCube
 
         :param azimuth: Target azimuth angle
         :param elevation: Target elevation angle
         """
-        current_azimuth = self._target_azimuth
-        current_elevation = self._target_elevation
+        if self._view_cube_sync_timer.isActive():
+            self._view_cube_sync_timer.stop()
+        self._pending_camera_angles = None
 
-        angle_diff = abs(azimuth - current_azimuth) + abs(elevation - current_elevation)
+        current_azimuth: float = self._target_azimuth
+        current_elevation: float = self._target_elevation
+
+        angle_diff: float = abs(azimuth - current_azimuth) + abs(elevation - current_elevation)
 
         if angle_diff > 15:
             self._animate_camera_transition(current_azimuth, current_elevation, azimuth, elevation)
         else:
+            self._target_azimuth = azimuth % 360
+            self._target_elevation = max(-90.0, min(90.0, elevation))
             self._apply_camera_angles(azimuth, elevation)
 
     def _animate_camera_transition(self, start_az: float, start_el: float, end_az: float, end_el: float) -> None:
@@ -620,17 +666,5 @@ class CanvasInteractionManager:
         self._angle_animation = None
 
     def on_canvas_button_release_3d(self, event) -> None:
-        if self.view_cube is None:
-            return
-
-        ax = self.plot_tab.plot_engine.current_ax
-        if ax is None or not hasattr(ax, 'azim'):
-            return
-
-        azim = getattr(ax, 'azim', -60)
-        elev = getattr(ax, 'elev', 30)
-
-        self.view_cube.set_angles(azim, elev, emit_signal=False)
-
-        self._target_azimuth = azim
-        self._target_elevation = elev
+        """Sync ViewCube orientation when a 3D canvas mouse interaction is finished"""
+        self._sync_view_cube_from_plot()

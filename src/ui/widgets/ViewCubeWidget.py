@@ -13,6 +13,7 @@ class ViewCubeWidget(QWidget):
 
     Signals emitted:
         view_angle_changed(azimuth, elevation): emitted when the drag is released or a face is clicked
+        viewAnglePreviewChanged(azimuth, elevation): emitted while dragging cube
     """
 
     faceColorX = pyqtProperty(QColor)
@@ -20,6 +21,7 @@ class ViewCubeWidget(QWidget):
     faceColorZ = pyqtProperty(QColor)
 
     view_angle_changed = pyqtSignal(float, float)
+    viewAnglePreviewChanged = pyqtSignal(float, float)
 
     DEFAULT_FACE_X = QColor(200, 100, 100, 255)
     DEFAULT_FACE_Y = QColor(100, 200, 100, 255)
@@ -27,6 +29,9 @@ class ViewCubeWidget(QWidget):
 
     CUBE_SIZE = 120
     FACE_PADDING = 4
+    DRAG_THRESHOLD_PX: float = 3.0
+    DRAG_SENSITIVITY: float = 0.5
+    ANGLE_EPSILON: float = 1e-6
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -43,7 +48,8 @@ class ViewCubeWidget(QWidget):
         self._target_elevation = self._elevation
 
         self.is_dragging = False
-        self._last_mouse_pos: Optional[Tuple[int, int]] = None
+        self._last_mouse_pos: Optional[Tuple[float, float]] = None
+        self._drag_start_pos: Optional[Tuple[float, float]] = None
         self._clicked_face: Optional[str] = None
 
         self._hovered_face: Optional[str] = None
@@ -121,10 +127,18 @@ class ViewCubeWidget(QWidget):
         :param elevation: Elevation angle in degrees
         :param emit_signal: If True, emit view_angle_changed signal
         """
-        self._azimuth = azimuth % 360
-        self._elevation = max(-90, min(90, elevation))
-        self._target_azimuth = self._azimuth
-        self._target_elevation = self._elevation
+        normalized_azimuth: float = azimuth % 360
+        clamped_elevation: float = max(-90.0, min(90.0, elevation))
+
+        is_unchanged: bool = (
+                abs(normalized_azimuth - self._azimuth) < self.ANGLE_EPSILON
+                and abs(clamped_elevation - self._elevation) < self.ANGLE_EPSILON
+        )
+        if is_unchanged and not emit_signal:
+            return
+
+        self._azimuth = normalized_azimuth
+        self._elevation = clamped_elevation
         self.update()
 
         if emit_signal:
@@ -177,9 +191,11 @@ class ViewCubeWidget(QWidget):
 
         self.is_dragging = True
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        self._last_mouse_pos = (event.position().x(), event.position().y())
+        press_pos: Tuple[float, float] = (event.position().x(), event.position().y())
+        self._last_mouse_pos = press_pos
+        self._drag_start_pos = press_pos
 
-        clicked_face = self._hit_test(event.position().x(), event.position().y())
+        clicked_face = self._hit_test(press_pos[0], press_pos[1])
         if clicked_face:
             self._clicked_face = clicked_face
         else:
@@ -209,21 +225,26 @@ class ViewCubeWidget(QWidget):
         if not self.is_dragging or self._last_mouse_pos is None:
             return
 
-        current_x = event.position().x()
-        current_y = event.position().y()
+        current_x: float = event.position().x()
+        current_y: float = event.position().y()
 
-        dx = current_x - self._last_mouse_pos[0]
-        dy = current_y - self._last_mouse_pos[1]
-
-        if abs(dx) > 2 or abs(dy) > 2:
+        if self._clicked_face is not None and self._drag_start_pos is not None:
+            total_dx: float = abs(current_x - self._drag_start_pos[0])
+            total_dy: float = abs(current_y - self._drag_start_pos[1])
+            if total_dx <= self.DRAG_THRESHOLD_PX and total_dy <= self.DRAG_THRESHOLD_PX:
+                event.accept()
+                return
             self._clicked_face = None
 
-        sensitivity = 0.5
-        self._azimuth = (self._azimuth - dx * sensitivity) % 360
-        self._elevation = max(-90, min(90, self._elevation + dy * sensitivity))
+        dx: float = current_x - self._last_mouse_pos[0]
+        dy: float = current_y - self._last_mouse_pos[1]
+
+        self._azimuth = (self._azimuth - dx * self.DRAG_SENSITIVITY) % 360
+        self._elevation = max(-90.0, min(90.0, self._elevation + dy * self.DRAG_SENSITIVITY))
 
         self._last_mouse_pos = (current_x, current_y)
         self.update()
+        self.viewAnglePreviewChanged.emit(self._azimuth, self._elevation)
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -249,6 +270,7 @@ class ViewCubeWidget(QWidget):
             self.view_angle_changed.emit(self._azimuth, self._elevation)
 
         self._last_mouse_pos = None
+        self._drag_start_pos = None
         event.accept()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
