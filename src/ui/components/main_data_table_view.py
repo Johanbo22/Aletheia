@@ -1,3 +1,4 @@
+from enum import StrEnum
 from typing import Any
 
 import numpy as np
@@ -15,6 +16,32 @@ from src.ui.data_table_model import DataTableModel
 from src.ui.status_bar import LogLevel, StatusBar
 from src.ui.widgets.ToastNotification import ToastLevel
 
+class ColumnQuickPlotMode(StrEnum):
+    """Supported quick plot modes"""
+    DISTRIBUTION = "distribution"
+    X_AXIS = "x_axis"
+    Y_AXIS = "y_axis"
+
+class ColumnTargetDataType(StrEnum):
+    """Supported target data types for column type conversion."""
+    STRING = "string"
+    INTEGER = "int"
+    FLOAT = "float"
+    CATEGORY = "category"
+    DATETIME = "datetime"
+
+    @property
+    def display_label(self) -> str:
+        """Return a label for display in context menus"""
+        labels: dict[ColumnTargetDataType, str] = {
+            ColumnTargetDataType.STRING  : "Text (string)",
+            ColumnTargetDataType.INTEGER : "Integer (int)",
+            ColumnTargetDataType.FLOAT   : "Float (float)",
+            ColumnTargetDataType.CATEGORY: "Category (category)",
+            ColumnTargetDataType.DATETIME: "Datetime (datetime)",
+        }
+        return labels[self]
+
 class MainDataTableView(QTableView):
     """
     Central object for the main data table as a QTableView
@@ -23,6 +50,15 @@ class MainDataTableView(QTableView):
 
     request_table_settings: pyqtSignal | pyqtSignal = pyqtSignal()
     request_statistical_test: pyqtSignal | pyqtSignal = pyqtSignal()
+
+    columnSortRequested = pyqtSignal(str, bool)
+    columnFilterRequested = pyqtSignal(str)
+    columnQuickPlotRequested = pyqtSignal(str, str)
+    columnRenameRequested = pyqtSignal(str)
+    columnDuplicateRequested = pyqtSignal(str)
+    columnChangeTypeRequested = pyqtSignal(str, str)
+    columnFillMissingRequested = pyqtSignal(str)
+    columnDropRequested = pyqtSignal(str)
 
     def __init__(self, status_bar: StatusBar, data_handler: DataHandler, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -37,20 +73,24 @@ class MainDataTableView(QTableView):
         self.setWordWrap(False)
         self.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
 
-        self.horizontalHeader().setObjectName("MainDataHeader")
+        horizontal_header: QHeaderView = self.horizontalHeader()
+        horizontal_header.setObjectName("MainDataHeader")
         self.verticalHeader().setObjectName("MainDataHeader")
         self.verticalHeader().setDefaultSectionSize(32)
 
-        self.horizontalHeader().setResizeContentsPrecision(500)
+        horizontal_header.setResizeContentsPrecision(500)
         self.verticalHeader().setResizeContentsPrecision(500)
 
-        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        horizontal_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
 
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.show_table_context_menu)
 
-        self.horizontalHeader().sectionClicked.connect(self._on_horizontal_header_clicked)
+        horizontal_header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        horizontal_header.customContextMenuRequested.connect(self.show_header_context_menu)
+
+        horizontal_header.sectionClicked.connect(self._on_horizontal_header_clicked)
         self.verticalHeader().sectionClicked.connect(self._on_vertical_header_clicked)
 
         self.copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self)
@@ -213,6 +253,136 @@ class MainDataTableView(QTableView):
                 ToastLevel.SUCCESS
             )
             self.status_bar.log(f"Highlighted {len(missing_cells)} missing values", LogLevel.SUCCESS)
+
+    def show_header_context_menu(self, position: QPoint) -> None:
+        """Display the quick-actions context menu for a clicked column header"""
+        df: DataFrame | None = self.data_handler.df
+        if df is None:
+            return
+
+        header: QHeaderView = self.horizontalHeader()
+        logical_index: int = header.logicalIndexAt(position)
+        if logical_index < 0 or logical_index >= len(df.columns):
+            return
+
+        column_name: str = str(df.columns[logical_index])
+        menu: QMenu = self.build_header_context_menu(column_name)
+        menu.exec(header.mapToGlobal(position))
+
+    def build_header_context_menu(self, column_name: str) -> QMenu:
+        """Build the column header context menu with EDA actions"""
+        menu: QMenu = QMenu(self)
+        menu.setObjectName("ColumnHeaderContextMenu")
+        menu.setToolTipsVisible(True)
+
+        self._add_quick_plot_submenu(menu, column_name)
+        filter_action: QAction = menu.addAction("Filter by This Column...")
+        filter_action.triggered.connect(lambda _checked=False: self.columnFilterRequested.emit(column_name))
+        menu.addSeparator()
+
+        sort_asc_action: QAction = menu.addAction("Sort Ascending")
+        sort_asc_action.triggered.connect(lambda _checked=False: self.columnSortRequested.emit(column_name, True))
+        sort_desc_action: QAction = menu.addAction("Sort Descending")
+        sort_desc_action.triggered.connect(lambda _checked=False: self.columnSortRequested.emit(column_name, False))
+        menu.addSeparator()
+
+        copy_name_action: QAction = menu.addAction("Copy Column Name")
+        copy_name_action.triggered.connect(lambda _checked=False: self.copy_column_name(column_name))
+        copy_values_action: QAction = menu.addAction("Copy Column Values")
+        copy_values_action.triggered.connect(lambda _checked=False: self.copy_column_values(column_name))
+        menu.addSeparator()
+
+        self._add_column_management_actions(menu, column_name)
+        return menu
+
+    def _add_quick_plot_submenu(self, menu: QMenu, column_name: str) -> None:
+        """Populate the quick plot submenu with data type aware options"""
+        df: DataFrame | None = self.data_handler.df
+        is_numeric: bool = False
+        if df is not None and column_name in df.columns:
+            col_dtype = df[column_name].dtype
+            is_numeric = bool(pd.api.types.is_numeric_dtype(col_dtype) and not pd.api.types.is_bool_dtype(dtype))
+
+        plot_menu: QMenu = menu.addMenu("Quick Plot")
+        distribution_label: str = (
+            "Plot Distribution (Histogram)" if is_numeric else "Plot Distribution (Count Plot)"
+        )
+        distribution_action: QAction = plot_menu.addAction(distribution_label)
+        distribution_action.triggered.connect(
+            lambda _checked=False: self.columnQuickPlotRequested.emit(column_name, ColumnQuickPlotMode.DISTRIBUTION)
+        )
+
+        x_axis_action: QAction = plot_menu.addAction("Set as X-Axis in Plot Studio")
+        x_axis_action.triggered.connect(
+            lambda _checked=False: self.columnQuickPlotRequested.emit(column_name, ColumnQuickPlotMode.X_AXIS)
+        )
+
+        y_axis_action: QAction = plot_menu.addAction("Set as Y-Axis in Plot Studio")
+        y_axis_action.triggered.connect(
+            lambda _checked=False: self.columnQuickPlotRequested.emit(column_name, ColumnQuickPlotMode.Y_AXIS)
+        )
+
+    def _add_column_management_actions(self, menu: QMenu, column_name: str) -> None:
+        """Populate column management actions in the header context menu."""
+
+        rename_action: QAction = menu.addAction("Rename Column...")
+        rename_action.triggered.connect(lambda _checked=False: self.columnRenameRequested.emit(column_name))
+
+        duplicate_action: QAction = menu.addAction("Duplicate Column")
+        duplicate_action.triggered.connect(lambda _checked=False: self.columnDuplicateRequested.emit(column_name))
+
+        dtype_menu: QMenu = menu.addMenu("Change Data Type")
+        for target_type in ColumnTargetDataType:
+            type_action: QAction = dtype_menu.addAction(target_type.display_label)
+            type_value: str = target_type.value
+            type_action.triggered.connect(
+                lambda _checked=False, dtype_str=type_value: self.columnChangeTypeRequested.emit(column_name, dtype_str)
+            )
+
+        has_missing: bool = self._column_has_missing_values(column_name)
+        fill_missing_action: QAction = menu.addAction("Fill Missing Values...")
+        fill_missing_action.setEnabled(has_missing)
+        if not has_missing:
+            fill_missing_action.setToolTip("This column has no missing values")
+        fill_missing_action.triggered.connect(lambda _checked=False: self.columnFillMissingRequested.emit(column_name))
+
+        menu.addSeparator()
+        drop_action: QAction = menu.addAction("Drop Column")
+        drop_action.triggered.connect(lambda _checked=False: self.columnDropRequested.emit(column_name))
+
+    def _column_has_missing_values(self, column_name: str) -> bool:
+        """Check the specificed column has missing values"""
+        df: DataFrame | None = self.data_handler.df
+        if df is None or column_name not in df.columns:
+            return False
+
+        return bool(df[column_name].isna().any())
+
+    def copy_column_name(self, column_name: str) -> None:
+        """Copy column name to system clipboard"""
+        QApplication.clipboard().setText(column_name)
+        self.status_bar.log(f"Copied column name '{column_name}' to clipboard", LogLevel.INFO)
+        global_signals.request_toast(
+            "Copied Column Name", f"Copied '{column_name}' to clipboard", ToastLevel.SUCCESS
+        )
+
+    def copy_column_values(self, column_name: str) -> None:
+        """Copy all values in a column to system clipboard as newline separated text"""
+        df: DataFrame | None = self.data_handler.df
+        if df is None or column_name not in df.columns:
+            return
+
+        series: Series = df[column_name]
+        values_text: str = "\n".join("" if pd.isna(val) else str(val) for val in series)
+        QApplication.clipboard().setText(values_text)
+        self.status_bar.log(
+            f"Copied {len(series):,} value(s) from '{column_name}' to clipboard", LogLevel.SUCCESS
+        )
+        global_signals.request_toast(
+            "Copied Column Values",
+            f"Copied {len(series):,} value(s) from '{column_name}' to clipboard",
+            ToastLevel.SUCCESS,
+        )
 
     def _on_horizontal_header_clicked(self, logical_index: int) -> None:
         """

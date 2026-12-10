@@ -2,9 +2,10 @@
 from pathlib import Path
 from typing import Any, Dict, TYPE_CHECKING
 
+import pandas as pd
 from PyQt6.QtCore import QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QShowEvent
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QComboBox, QMessageBox
 from matplotlib.backends.backend_qt import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
@@ -25,6 +26,7 @@ from src.ui.dialogs.ShortcutViewerDialog import ShortcutViewerDialog
 from src.ui.plot_tab_ui import PlotTabUI
 from src.ui.status_bar import LogLevel, StatusBar
 from src.ui.widgets.SubplotOverlay import SubplotOverlay
+from src.ui.components.main_data_table_view import ColumnQuickPlotMode
 
 if TYPE_CHECKING:
     from src.ui.plot_tab_ui import PlotSettingsPanel
@@ -1090,3 +1092,54 @@ class PlotTab(PlotTabUI):
 
         self.shortcut_dialog.show()
         self.shortcut_dialog.raise_()
+
+    def configure_quick_plot(self, column_name: str, mode: str) -> None:
+        """Configure Plot Studio from Data explorer to use quick plot mode"""
+        df: pd.DataFrame | None = self.get_active_dataframe()
+        if df is None or column_name not in df.columns or self.view is None:
+            return
+
+        if self.view.x_column.findText(column_name) < 0:
+            self.update_column_combo()
+
+        self.view.custom_tabs.setCurrentWidget(self.view.basic_tab)
+
+        if mode == ColumnQuickPlotMode.DISTRIBUTION:
+            col_dtype = df[column_name].dtype
+            is_numeric: bool = bool(
+                pd.api.types.is_numeric_dtype(col_dtype) and not pd.api.types.is_bool_dtype(col_dtype)
+            )
+            plot_type: str = "Histogram" if is_numeric else "Count Plot"
+            self.type_manager.select_plot_in_toolbox(plot_type, log=False)
+
+            if self.view.multi_y_check.isChecked():
+                self.view.multi_y_check.setChecked(False)
+            self._set_combo_to_column(self.view.x_column, column_name)
+
+            if is_numeric:
+                self._set_combo_to_column(self.view.y_column, column_name)
+            self.generation_manager.generate_plot(animate=True)
+            self.status_bar.log(f"Generated {plot_type} for '{column_name}'", LogLevel.INFO)
+            return
+
+        if mode == ColumnQuickPlotMode.X_AXIS:
+            self._set_combo_to_column(self.view.x_column, column_name)
+            self.status_bar.log(f"Set '{column_name}' as X-axis column", LogLevel.INFO)
+            global_signals.request_toast(
+                "X-Axis Set", f"Set '{column_name}' as X-axis column", ToastLevel.INFO
+            )
+            return
+
+        if mode == ColumnQuickPlotMode.Y_AXIS:
+            if self.view.multi_y_check.isChecked():
+                self.view.multi_y_check.setChecked(False)
+            self._set_combo_to_column(self.view.y_column, column_name)
+            self.status_bar.log(f"Set '{column_name}' as Y-axis column", LogLevel.INFO)
+            global_signals.request_toast("Y-Axis Set", f"Set '{column_name}' as Y-axis column", ToastLevel.INFO)
+
+    @staticmethod
+    def _set_combo_to_column(combobox: QComboBox, column_name: str) -> None:
+        """Select a column name in a QComboBox if present"""
+        index: int = combobox.findText(column_name)
+        if index >= 0:
+            combobox.setCurrentIndex(index)

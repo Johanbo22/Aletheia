@@ -355,16 +355,28 @@ class TransformationController(BaseDataController):
         if not column:
             return
 
-        ascending = (order_text == "Ascending")
+        ascending: bool = (order_text == "Ascending")
+        self._execute_sort(column, ascending)
 
+    def sort_by_column(self, column_name: str, ascending: bool) -> None:
+        """Sort the active dataset by a specific column name and direction"""
+        if self.data_handler.df is None:
+            self.no_data_loaded_toast()
+            return
+
+        if column_name not in self.data_handler.df.columns:
+            self.status_bar.log(f"Column '{column_name}' not found", LogLevel.WARNING)
+            return
+
+        self._execute_sort(column_name, ascending)
+
+    def _execute_sort(self, column: str, ascending: bool) -> None:
+        """Executes the sorting on the dataset"""
         try:
-            self.data_handler.sort_data(
-                column=column,
-                ascending=ascending
-            )
+            self.data_handler.sort_data(column=column, ascending=ascending)
             self.view.refresh_data_view()
 
-            direction = "ascending" if ascending else "descending"
+            direction: str = "ascending" if ascending else "descending"
             self.status_bar.log_action(
                 f"Sorted data by '{column}' ({direction})",
                 details={"column": column, "direction": direction, "operation": "sort"},
@@ -372,6 +384,6 @@ class TransformationController(BaseDataController):
             )
         except ValueError:
             pass
-        except Exception as e:
+        except (KeyError, TypeError) as e:
             self.status_bar.log(f"Sort failed: {str(e)}", LogLevel.ERROR)
             global_signals.request_toast("Error", "Failed to sort data", ToastLevel.ERROR)

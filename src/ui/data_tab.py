@@ -47,6 +47,7 @@ class DataTab(QWidget):
     request_python_console = pyqtSignal()
     request_switch_to_plot = pyqtSignal()
     request_open_dropped_files = pyqtSignal(list)
+    columnQuickPlotRequested = pyqtSignal(str, str)
     data_modified = pyqtSignal()
 
     def __init__(
@@ -255,6 +256,14 @@ class DataTab(QWidget):
 
         self.data_table.request_table_settings.connect(self.open_table_customization)
         self.data_table.request_statistical_test.connect(self.controller.run_statistical_test_from_selection)
+        self.data_table.columnSortRequested.connect(self.controller.sort_column)
+        self.data_table.columnFilterRequested.connect(self.controller.focus_filter_for_column)
+        self.data_table.columnQuickPlotRequested.connect(self.columnQuickPlotRequested.emit)
+        self.data_table.columnRenameRequested.connect(self.controller.rename_column_by_name)
+        self.data_table.columnDuplicateRequested.connect(self.controller.duplicate_column_by_name)
+        self.data_table.columnChangeTypeRequested.connect(self.controller.change_column_type_by_name)
+        self.data_table.columnFillMissingRequested.connect(self.controller.fill_missing_for_column)
+        self.data_table.columnDropRequested.connect(self.controller.drop_column_by_name)
 
         data_table_icon: QIcon | QIcon = IconBuilder.build(IconType.DataExplorerIcon)
         self.data_tabs.addTab(self.data_table, data_table_icon, "Data Table")

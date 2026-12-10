@@ -164,21 +164,35 @@ class CleaningController(BaseDataController):
             self.status_bar.log(f"Failed to drop empty columns: {str(e)}", LogLevel.ERROR)
 
     def fill_missing(self) -> None:
+        self._open_fill_missing_dialog(initial_column=None)
+
+    def fill_missing_for_column(self, column_name: str) -> None:
+        """Open the fill missing dialog for a specific column"""
+        self._open_fill_missing_dialog(initial_column=column_name)
+
+    def _open_fill_missing_dialog(self, initial_column: str | None = None) -> None:
         if self.data_handler.df is None:
             self.no_data_loaded_toast()
             return
 
         try:
-            columns = list(self.data_handler.df.columns)
-            dialog = FillMissingDialog(columns, df=self.data_handler.df, parent=self.view)
+            columns: list[str] = list(self.data_handler.df.columns)
+            dialog = FillMissingDialog(
+                columns,
+                df=self.data_handler.df,
+                parent=self.view,
+                initial_column=initial_column
+            )
 
             if dialog.exec():
                 config = dialog.get_config()
                 missing_before = self.data_handler.df.isnull().sum().sum()
 
                 self.data_handler.clean_data(
-                    "fill_missing", column=config["column"],
-                    method=config["method"], value=config["value"]
+                    "fill_missing",
+                    column=config["column"],
+                    method=config["method"],
+                    value=config["value"]
                 )
 
                 missing_after = self.data_handler.df.isnull().sum().sum()
@@ -189,7 +203,7 @@ class CleaningController(BaseDataController):
                     details={"operation": "fill_missing"},
                     level="SUCCESS"
                 )
-        except Exception as e:
+        except (ValueError, KeyError, TypeError) as e:
             self.status_bar.log(f"Failed 'Fill Missing values': {str(e)}", LogLevel.ERROR)
 
     def open_outlier_dialog(self, method: str) -> None:

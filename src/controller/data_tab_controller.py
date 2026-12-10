@@ -310,3 +310,49 @@ class DataTabController:
     def export_data(self) -> None:
         """Handles exporting the dataframe to a file or clipboard"""
         self.dataset_controller.export_data()
+
+    def sort_column(self, column_name: str, ascending: bool) -> None:
+        """Sort the active dataset by a specific column name and direction"""
+        self.transformation_controller.sort_by_column(column_name, ascending)
+
+    def focus_filter_for_column(self, column_name: str) -> None:
+        """Switch to the Filter tab and select column and focus value input"""
+        if self.data_handler.df is None:
+            self.no_data_loaded_toast()
+            return
+
+        if column_name not in self.data_handler.df.columns:
+            self.status_bar.log(f"Column '{column_name}' not found", LogLevel.WARNING)
+            return
+
+        operations_panel = self.view.operations_panel
+        filtering_tab = operations_panel.filtering_tab
+        operations_panel.ops_tabs.setCurrentWidget(filtering_tab)
+
+        col_index: int = filtering_tab.filter_column.findText(column_name)
+        if col_index >= 0:
+            filtering_tab.filter_column.setCurrentIndex(col_index)
+
+        filtering_tab.filter_value.clear()
+        filtering_tab.filter_value.setFocus()
+        self.status_bar.log(f"Filter ready for column '{column_name}'", LogLevel.INFO)
+
+    def rename_column_by_name(self, column_name: str) -> None:
+        """Rename a column by its name"""
+        self.column_controller.rename_column_by_name(column_name)
+
+    def duplicate_column_by_name(self, column_name: str) -> None:
+        """Duplicate a column by its name"""
+        self.column_controller.duplicate_column_by_name(column_name)
+
+    def change_column_type_by_name(self, column_name: str, target_type: str) -> None:
+        """Change the pandas datatype of a column by its name"""
+        self.column_controller.change_column_type_by_name(column_name, target_type)
+
+    def fill_missing_for_column(self, column_name: str) -> None:
+        """Open the fill missing values dialog pre-selected for a specific column"""
+        self.cleaning_controller.fill_missing_for_column(column_name)
+
+    def drop_column_by_name(self, column_name: str) -> None:
+        """Drop a specific column by name"""
+        self.column_controller.drop_column_by_name(column_name)

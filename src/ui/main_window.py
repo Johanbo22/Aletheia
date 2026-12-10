@@ -124,6 +124,7 @@ class MainWindow(QWidget):
         self.data_tab.data_modified.connect(self._mark_as_unsaved)
         self.data_tab.request_switch_to_plot.connect(lambda: self.tabs.setCurrentWidget(self.plot_tab))
         self.data_tab.request_open_dropped_files.connect(self.handle_dropped_urls)
+        self.data_tab.columnQuickPlotRequested.connect(self._on_column_quick_plot_requested)
 
         self.tabs.addTab(self.data_tab, data_icon, data_explorer_name)
 
@@ -151,6 +152,12 @@ class MainWindow(QWidget):
         if style is not None:
             style.unpolish(self.tabs)
             style.polish(self.tabs)
+
+    @pyqtSlot(str, str)
+    def _on_column_quick_plot_requested(self, column_name: str, mode: str) -> None:
+        """Switches to plot studio and configures a quick plot for the requested column"""
+        self.tabs.setCurrentWidget(self.plot_tab)
+        self.plot_tab.configure_quick_plot(column_name, mode)
 
     @pyqtSlot(set)
     def _on_brush_selection_made(self, indices: set) -> None:

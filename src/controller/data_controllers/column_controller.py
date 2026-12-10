@@ -56,7 +56,7 @@ class ColumnController(BaseDataController):
         if self.data_handler.df is None:
             return
 
-        cols_to_drop = self.view.operations_panel.get_selected_columns()
+        cols_to_drop: list[str] = self.view.operations_panel.get_selected_columns()
         if not cols_to_drop:
             self.status_bar.log("No columns selected to drop", LogLevel.WARNING)
             global_signals.request_toast(
@@ -64,7 +64,22 @@ class ColumnController(BaseDataController):
             )
             return
 
-        msg = f"Are you sure you want to drop {len(cols_to_drop)} column(s)?\n\n"
+        self._execute_drop_columns(cols_to_drop)
+    def drop_column_by_name(self, column_name: str) -> None:
+        """Drop a single column by name"""
+        if self.data_handler.df is None:
+            self.no_data_loaded_toast()
+            return
+
+        if column_name not in self.data_handler.df.columns:
+            self.status_bar.log(f"Column '{column_name}' not found", LogLevel.WARNING)
+            return
+
+        self._execute_drop_columns([column_name])
+
+    def _execute_drop_columns(self, cols_to_drop: list[str]) -> None:
+        """Drop the specified column from the active dataframe"""
+        msg: str = f"Are you sure you want to drop {len(cols_to_drop)} column(s)?\n\n"
         msg += ", ".join(cols_to_drop[:5])
         if len(cols_to_drop) > 5:
             msg += "..."
@@ -75,27 +90,28 @@ class ColumnController(BaseDataController):
             msg,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
-        if confirm == QMessageBox.StandardButton.Yes:
-            try:
-                cols_before = len(self.data_handler.df.columns)
-                self.data_handler.clean_data("drop_column", columns=cols_to_drop)
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
 
-                cols_after = len(self.data_handler.df.columns)
-                self.view.refresh_data_view()
+        try:
+            cols_before: int = len(self.data_handler.df.columns)
+            self.data_handler.clean_data("drop_column", columns=cols_to_drop)
+            cols_after: int = len(self.data_handler.df.columns)
+            self.view.refresh_data_view()
 
-                self.status_bar.log_action(
-                    f"Dropped {len(cols_to_drop)} columns",
-                    details={
-                        "columns"       : cols_to_drop,
-                        "columns_before": cols_before,
-                        "columns_after" : cols_after,
-                        "operation"     : "drop_column",
-                    },
-                    level=LogLevel.SUCCESS,
+            self.status_bar.log_action(
+                f"Dropped {len(cols_to_drop)} columns",
+                details={
+                    "columns"       : cols_to_drop,
+                    "columns_before": cols_before,
+                    "columns_after" : cols_after,
+                    "operation"     : "drop_column",
+                },
+                level=LogLevel.SUCCESS,
                 )
-            except Exception as e:
-                self.status_bar.log(f"Failed to drop columns: {str(e)}", LogLevel.ERROR)
-                global_signals.request_toast("Error", "Failed to drop columns", ToastLevel.ERROR)
+        except (ValueError, TypeError, KeyError) as err:
+            self.status_bar.log(f"Failed to drop columns: {str(err)}", LogLevel.ERROR)
+            global_signals.request_toast("Error", "Failed to drop columns", ToastLevel.ERROR)
 
     def rename_column(self) -> None:
         """Rename the selected column."""
@@ -103,7 +119,7 @@ class ColumnController(BaseDataController):
             self.no_data_loaded_toast()
             return
 
-        selected_columns = self.view.operations_panel.get_selected_columns()
+        selected_columns: list[str] = self.view.operations_panel.get_selected_columns()
 
         if not selected_columns:
             self.status_bar.log("No column selected", LogLevel.WARNING)
@@ -115,33 +131,50 @@ class ColumnController(BaseDataController):
             )
             return
 
-        old_name = selected_columns[0]
-        existing_columns = self.data_handler.df.columns.tolist()
+        self._execute_rename_column(selected_columns[0])
+
+    def rename_column_by_name(self, column_name: str) -> None:
+        """Open the rename dialog for specific column name"""
+        if self.data_handler.df is None:
+            self.no_data_loaded_toast()
+            return
+
+        if column_name not in self.data_handler.df.columns:
+            self.status_bar.log(f"Column '{column_name}' not found", LogLevel.WARNING)
+            return
+
+        self._execute_rename_column(column_name)
+
+    def _execute_rename_column(self, old_name: str) -> None:
+        """Prompt for a new name and rename the specified column"""
+        existing_columns: list[str] = self.data_handler.df.columns.tolist()
 
         dialog = RenameColumnDialog(old_name, existing_columns=existing_columns, parent=self.view)
-        if dialog.exec():
-            new_name = dialog.get_new_name()
-            try:
-                self.data_handler.clean_data(
-                    "rename_column", old_name=old_name, new_name=new_name
-                )
-                # Update the name and preserve the selection of the new name
-                for item in self.view.operations_panel.columns_tab.column_list.selectedItems():
-                    if item.text() == old_name:
-                        item.setText(new_name)
-                self.view.refresh_data_view()
+        if not dialog.exec():
+            return
 
-                self.status_bar.log_action(
-                    f"Renamed '{old_name}' -> '{new_name}'",
-                    details={
-                        "old_name" : old_name,
-                        "new_name" : new_name,
-                        "operation": "rename_column",
-                    },
-                    level=LogLevel.SUCCESS,
-                )
-            except Exception as e:
-                self.status_bar.log(f"Failed to rename column: {str(e)}", LogLevel.ERROR)
+        new_name: str = dialog.get_new_name()
+        try:
+            self.data_handler.clean_data(
+                "rename_column", old_name=old_name, new_name=new_name
+            )
+            # Update the name and preserve the selection of the new name
+            for item in self.view.operations_panel.columns_tab.column_list.selectedItems():
+                if item.text() == old_name:
+                    item.setText(new_name)
+            self.view.refresh_data_view()
+
+            self.status_bar.log_action(
+                f"Renamed '{old_name}' -> '{new_name}'",
+                details={
+                    "old_name" : old_name,
+                    "new_name" : new_name,
+                    "operation": "rename_column",
+                },
+                level=LogLevel.SUCCESS,
+            )
+        except (ValueError, KeyError, TypeError) as e:
+            self.status_bar.log(f"Failed to rename column: {str(e)}", LogLevel.ERROR)
 
     def set_index(self) -> None:
         """Set the selected column as the DataFrame index"""
@@ -211,7 +244,7 @@ class ColumnController(BaseDataController):
             self.no_data_loaded_toast()
             return
 
-        selected_columns = self.view.operations_panel.get_selected_columns()
+        selected_columns: list[str] = self.view.operations_panel.get_selected_columns()
 
         if not selected_columns:
             self.status_bar.log("No column selected", LogLevel.WARNING)
@@ -222,10 +255,25 @@ class ColumnController(BaseDataController):
             )
             return
 
-        col_name = selected_columns[0]
-        new_col_name = f"{col_name}_copy"
+        self._execute_duplicate_column(selected_columns[0])
 
-        counter = 1
+    def duplicate_column_by_name(self, column_name: str) -> None:
+        """Duplicate a speficic column by name"""
+        if self.data_handler.df is None:
+            self.no_data_loaded_toast()
+            return
+
+        if column_name not in self.data_handler.df.columns:
+            self.status_bar.log(f"Column '{column_name}' not found", LogLevel.WARNING)
+            return
+
+        self._execute_duplicate_columns(column_name)
+
+    def _execute_duplicate_columns(self, col_name: str) -> None:
+        """Creates a new unique copy of the specifiec column"""
+        new_col_name: str = f"{col_name}_copy"
+        counter: int = 1
+
         while new_col_name in self.data_handler.df.columns:
             new_col_name = f"{col_name}_copy_{counter}"
             counter += 1
@@ -238,7 +286,7 @@ class ColumnController(BaseDataController):
                 details={"original_column": col_name, "new_column": new_col_name, "operation": "duplicate_column"},
                 level=LogLevel.SUCCESS
             )
-        except Exception as e:
+        except (ValueError, KeyError, TypeError) as e:
             self.status_bar.log(f"Failed to duplicate column: {str(e)}", LogLevel.ERROR)
             global_signals.request_toast("Error", "Failed to duplicate column", ToastLevel.ERROR)
 
@@ -281,7 +329,7 @@ class ColumnController(BaseDataController):
             self.no_data_loaded_toast()
             return
 
-        selected_columns = self.view.operations_panel.get_selected_columns()
+        selected_columns: list[str] = self.view.operations_panel.get_selected_columns()
         if not selected_columns:
             self.status_bar.log("No Column Selected", LogLevel.WARNING)
             return
@@ -292,12 +340,12 @@ class ColumnController(BaseDataController):
             )
             return
 
-        column = selected_columns[0]
-        type_str = self.view.operations_panel.get_target_datatype()
+        column: str = selected_columns[0]
+        type_str: str = self.view.operations_panel.get_target_datatype()
 
         # Route standard UI types to backend types
         if type_str.startswith("string"):
-            target_type = "string"
+            target_type: str = "string"
         elif type_str.startswith("integer"):
             target_type = "int"
         elif type_str.startswith("float"):
@@ -310,11 +358,27 @@ class ColumnController(BaseDataController):
             self.status_bar.log(f"Unknown DataType: {type_str}", LogLevel.ERROR)
             return
 
+        self._execute_change_column_data_type(column, target_type)
+
+    def change_column_type_by_name(self, column_name: str, target_type: str) -> None:
+        """Change the pandas data type of a specified column by name"""
+        if self.data_handler.df is None:
+            self.no_data_loaded_toast()
+            return
+
+        if column_name not in self.data_handler.df.columns:
+            self.status_bar.log(f"Column '{column_name}' not found", LogLevel.WARNING)
+            return
+
+        self._execute_change_column_data_type(column_name, target_type)
+
+    def _execute_change_column_data_type(self, column: str, target_type: str) -> None:
+        """Confirm lossy conversions and change the specified data type of a column"""
         try:
-            old_type = str(self.data_handler.df[column].dtype)
+            old_type: str = str(self.data_handler.df[column].dtype)
 
             # Warning for potential data loss
-            if target_type in ["int", "float", "datetime"]:
+            if target_type in ("int", "float", "datetime"):
                 reply = QMessageBox.question(
                     self.view,
                     "Confirm DataType Conversion",
@@ -330,13 +394,13 @@ class ColumnController(BaseDataController):
             self.data_handler.clean_data("change_data_type", column=column, new_type=target_type)
             self.view.refresh_data_view()
 
-            new_type = str(self.data_handler.df[column].dtype)
+            new_type: str = str(self.data_handler.df[column].dtype)
             self.status_bar.log_action(
                 f"Changed datatype of '{column}' from {old_type} to {new_type}",
                 details={"column": column, "old_type": old_type, "new_type": new_type, "operation": "change_data_type"},
                 level=LogLevel.SUCCESS,
             )
-        except Exception as e:
+        except (ValueError, KeyError, TypeError) as e:
             error_msg = f"Failed to convert '{column}' to {target_type}: {str(e)}"
             global_signals.request_toast(
                 "Conversion Error", f"Failed to convert '{column}' to {target_type}", ToastLevel.ERROR

@@ -5,10 +5,17 @@ from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, 
 class FillMissingDialog(QDialog):
     """Dialog for the user to manipulate their data using the fill missing tool"""
 
-    def __init__(self, columns: list[str], df: pd.DataFrame = None, parent: QWidget = None) -> None:
+    def __init__(
+            self,
+            columns: list[str],
+            df: pd.DataFrame | None = None,
+            parent: QWidget | None = None,
+            initial_column: str | None = None
+    ) -> None:
         super().__init__(parent)
         self.columns: list[str] = columns
-        self.df: pd.DataFrame = df
+        self.df: pd.DataFrame | None = df
+        self._initial_column: str | None = initial_column
         self.setWindowTitle("Fill Missing Values")
         self.setModal(True)
         self.resize(400, 300)
@@ -36,6 +43,9 @@ class FillMissingDialog(QDialog):
         else:
             self.column_combo.addItem("All Columns")
             self.column_combo.addItems(columns_with_missing)
+
+            if self._initial_column and self._initial_column in columns_with_missing:
+                self.column_combo.setCurrentText(self._initial_column)
         
         self.column_combo.currentTextChanged.connect(self.update_stats)
         self.column_combo.currentTextChanged.connect(self.validate_inputs)
