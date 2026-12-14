@@ -3,7 +3,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, QObject, QSharedMemory, QTranslator, Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, QObject, QSettings, QSharedMemory, QTranslator, Qt
 from PyQt6.QtGui import QGuiApplication, QPixmap
 from PyQt6.QtWidgets import QApplication, QComboBox, QPushButton
 
@@ -11,6 +11,10 @@ from resources.version import APPLICATION_NAME, APPLICATION_VERSION
 from src.core.resource_loader import get_resource_path
 from src.core.tempfilehandling.cleanup_temp_files import cleanup_forgotten_temp_files
 from src.startup.startup_splash_screen import StartupSplashScreen, StartupStage
+
+USER_SETTINGS_GROUP: str = "UserSettings"
+SHOW_SPLASH_SCREEN_KEY: str = "show_splash_screen"
+DEFAULT_SHOW_SPLASH_SCREEN: bool = True
 
 # This file handles initialization of application properties
 # The file is imported and used in main.py at init.
@@ -63,8 +67,16 @@ def enforce_single_instance() -> QSharedMemory:
     shared_memory_lock.create(1)
     return shared_memory_lock
 
-def display_splash_screen(app: QApplication) -> StartupSplashScreen:
-    """Initializes, displays and returns the application splash screen"""
+def should_show_splash_screen() -> bool:
+    """Reads the user preferences that controls the splash screen visibility"""
+    app_settings: QSettings = QSettings(APPLICATION_NAME, USER_SETTINGS_GROUP)
+    return bool(app_settings.value(SHOW_SPLASH_SCREEN_KEY, DEFAULT_SHOW_SPLASH_SCREEN, type=bool))
+
+def display_splash_screen(app: QApplication) -> StartupSplashScreen | None:
+    """Initializes, displays and returns the application splash screen when enabled"""
+    if not should_show_splash_screen():
+        return None
+
     logo_path: str = get_resource_path("..\DataPlotStudio.ico")
     splash_pixmap: QPixmap = QPixmap(logo_path)
 

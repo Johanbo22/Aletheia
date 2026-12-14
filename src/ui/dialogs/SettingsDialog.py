@@ -9,6 +9,7 @@ from icons import IconBuilder, IconType
 from resources.version import APPLICATION_VERSION
 from src.core.global_signals import ToastLevel, global_signals
 from src.core.version_checker import RELEASES_PAGE_URL, VersionCheckWorker
+from src.startup.appInit import DEFAULT_SHOW_SPLASH_SCREEN, SHOW_SPLASH_SCREEN_KEY
 from src.ui.widgets import ToggleSwitch
 
 SettingsMap: TypeAlias = dict[str, bool | str | int]
@@ -46,6 +47,15 @@ class SettingsDialog(QDialog):
 
         self.autosave_check.toggled.connect(self.autosave_interval_spin.setEnabled)
         general_layout.addRow(QLabel("Autosave Interval:"), self.autosave_interval_spin)
+
+        self.splash_screeen_check = ToggleSwitch("Show splash screen on startup")
+        self.splash_screeen_check.setChecked(
+            bool(self.current_settings.get(SHOW_SPLASH_SCREEN_KEY, DEFAULT_SHOW_SPLASH_SCREEN))
+        )
+        self.splash_screeen_check.setToolTip(
+            "Toggle to display the splash screen while the application initializes"
+        )
+        general_layout.addRow(QLabel("Splash Screen:"), self.splash_screeen_check)
 
         setting_tabs.addTab(general_tab, IconBuilder.build(IconType.Settings), "General")
 
@@ -125,6 +135,7 @@ class SettingsDialog(QDialog):
         return {
             "enable_autosave"        : self.autosave_check.isChecked(),
             "autosave_interval"      : self.autosave_interval_spin.value(),
+            SHOW_SPLASH_SCREEN_KEY   : self.splash_screeen_check.isChecked(),
             "dark_mode"              : self.dark_mode_check.isChecked(),
             "font_family"            : self.font_combo.currentFont().family(),
             "font_size"              : self.font_size_spin.value(),

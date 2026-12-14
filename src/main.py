@@ -27,26 +27,32 @@ def main():
 
     appInit.apply_global_ui_filters(app)
     instance_lock: QSharedMemory = appInit.enforce_single_instance()
-    splash_screen: appInit.StartupSplashScreen = appInit.display_splash_screen(app)
+    splash_screen: appInit.StartupSplashScreen | None = appInit.display_splash_screen(app)
 
-    splash_screen.update_status(appInit.StartupStage.BACKGROUND_SERVICES)
+    def update_splash_status(stage: appInit.StartupStage) -> None:
+        if splash_screen is not None:
+            splash_screen.update_status(stage)
+
+    update_splash_status(appInit.StartupStage.BACKGROUND_SERVICES)
     appInit.initialize_background_services(app)
 
-    splash_screen.update_status(appInit.StartupStage.TRANSLATIONS)
+    update_splash_status(appInit.StartupStage.TRANSLATIONS)
     appInit.setup_translations(app)
 
-    splash_screen.update_status(appInit.StartupStage.METADATA)
+    update_splash_status(appInit.StartupStage.METADATA)
     appInit.register_application_metadata()
 
-    splash_screen.update_status(appInit.StartupStage.READY)
-    window = DataPlotStudio(status_callback=splash_screen.update_status)
+    update_splash_status(appInit.StartupStage.READY)
+    splash_screen_status_callback = splash_screen.update_status if splash_screen is not None else None
+    window = DataPlotStudio(status_callback=splash_screen_status_callback)
 
     if os.environ.get("ENV") == "development":
         window.enable_live_reloader()
         print("Launching in development mode", file=sys.stdout)
 
     window.showMaximized()
-    splash_screen.finish(window)
+    if splash_screen is not None:
+        splash_screen.finish(window)
 
     gc.collect()
 

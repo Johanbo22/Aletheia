@@ -16,6 +16,9 @@ from src.core.project_manager import ProjectManager
 from src.core.resource_loader import get_resource_path
 from src.core.style_reloader import StyleReloader
 from src.core.version_checker import VersionCheckWorker
+from src.startup.appInit import (
+    DEFAULT_SHOW_SPLASH_SCREEN, SHOW_SPLASH_SCREEN_KEY, USER_SETTINGS_GROUP
+)
 from src.startup.startup_splash_screen import StartupStage
 from src.ui.dialogs import AboutDialog, HelpExplorerDialog, SettingsDialog
 from src.ui.main_window import MainWindow
@@ -79,6 +82,7 @@ class DataPlotStudio(QMainWindow):
             "font_size"              : app_settings.value("font_size", 10, type=int),
             "enable_autosave"        : app_settings.value("enable_autosave", True, type=bool),
             "autosave_interval"      : app_settings.value("autosave_interval", 5, type=int),
+            SHOW_SPLASH_SCREEN_KEY   : app_settings.value(SHOW_SPLASH_SCREEN_KEY, DEFAULT_SHOW_SPLASH_SCREEN, type=bool),
             "check_updates_on_launch": app_settings.value("check_updates_on_launch", True, type=bool)
         }
         self.apply_settings(self.settings)
@@ -362,7 +366,7 @@ class DataPlotStudio(QMainWindow):
 
         self.settings.update(new_settings)
 
-        app_settings = QSettings(f"{APPLICATION_NAME}", "UserSettings")
+        app_settings = QSettings(f"{APPLICATION_NAME}", USER_SETTINGS_GROUP)
         for key, value in self.settings.items():
             app_settings.setValue(key, value)
 
