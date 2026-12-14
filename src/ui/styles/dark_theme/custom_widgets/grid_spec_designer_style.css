@@ -83,3 +83,23 @@ QLabel[styleClass="empty_plot_cell"] {
     margin: 2px;
     border-radius: 4px;
 }
+
+QPushButton[styleClass="grid_preset_btn"] {
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 6px;
+    padding: 4px 6px;
+    min-width: 36px;
+    min-height: 26px;
+}
+QPushButton[styleClass="grid_preset_btn"]:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(58, 134, 255, 0.65);
+}
+QPushButton[styleClass="grid_preset_btn"]:pressed {
+    background-color: rgba(58, 134, 255, 0.25);
+}
+QPushButton[styleClass="grid_preset_btn"][activePreset="true"] {
+    background-color: rgba(58, 134, 255, 0.18);
+    border: 2px solid #3A86FF;
+}

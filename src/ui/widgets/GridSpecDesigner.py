@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from PyQt6.QtCore import QEvent, QPoint, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QKeyEvent
+from PyQt6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon, QKeyEvent, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox, QTableWidget, \
     QTableWidgetItem, QVBoxLayout, QWidget
 
@@ -16,6 +16,52 @@ MAX_GRID_DIMENSION: int = 10
 MIN_TABLE_HEIGHT: int = 150
 MIN_ROW_HEIGHT: int = 34
 PALETTE_COUNT: int = 6
+PRESET_ICON_WIDTH: int = 28
+PRESET_ICON_HEIGHT: int = 20
+PRESET_ICON_PADDING: float = 1.5
+PRESET_ICON_GAP: float = 2.0
+PRESET_ICON_RADIUS: float = 2.0
+PRESET_ICON_DPR: int = 2
+PRESET_ICON_FILL_ALPHA: int = 105
+PRESET_ICON_STROKE_ALPHA: int = 220
+
+@dataclass(frozen=True)
+class GridLayoutPreset:
+    """Definition of a GridSpec layout preset"""
+    preset_id: str
+    label: str
+    tooltip: str
+    rows: int
+    cols: int
+    spans: tuple[tuple[int, int, int, int], ...]
+
+GRID_LAYOUT_PRESETS: tuple[GridLayoutPreset, ...] = (
+    GridLayoutPreset(
+        "side_by_side", "1×2 Side-by-Side",
+        "1×2 Side-by-Side — Compare two plots horizontally",
+        1, 2, ((0, 1, 0, 1), (0, 1, 1, 2)),
+    ),
+    GridLayoutPreset(
+        "stacked", "2×1 Stacked",
+        "2×1 Stacked — Align two plots vertically",
+        2, 1, ((0, 1, 0, 1), (1, 2, 0, 1)),
+    ),
+    GridLayoutPreset(
+        "grid_2x2", "2×2 Grid",
+        "2×2 Grid — Standard four-panel layout",
+        2, 2, ((0, 1, 0, 1), (0, 1, 1, 2), (1, 2, 0, 1), (1, 2, 1, 2)),
+    ),
+    GridLayoutPreset(
+        "top_wide", "1 Top + 2 Bottom",
+        "1 Top + 2 Bottom — Wide summary plot above two panels",
+        2, 2, ((0, 1, 0, 2), (1, 2, 0, 1), (1, 2, 1, 2)),
+    ),
+    GridLayoutPreset(
+        "left_large", "1 Left + 2 Right",
+        "1 Left + 2 Right — Primary plot beside two stacked panels",
+        2, 2, ((0, 2, 0, 1), (0, 1, 1, 2), (1, 2, 1, 2)),
+    ),
+)
 
 @dataclass
 class GridSpan:
@@ -85,6 +131,7 @@ class GridSpecDesignerWidget(QWidget):
         self._sharey: bool = False
         self._previous_rows: int = DEFAULT_GRID_DIMENSION
         self._previous_cols: int = DEFAULT_GRID_DIMENSION
+        self._preset_buttons: dict[str, QPushButton] = {}
 
         self._init_ui()
         self._connect_signals()
@@ -122,6 +169,8 @@ class GridSpecDesignerWidget(QWidget):
         self.controls_layout.addWidget(col_label)
         self.controls_layout.addWidget(self.cols_spin)
         self.controls_layout.addStretch()
+
+        self.presets_layout = self._create_presets_bar()
 
         self.grid_table = QTableWidget()
         self.grid_table.setObjectName("layoutGridTable")
@@ -170,10 +219,104 @@ class GridSpecDesignerWidget(QWidget):
         self.actions_layout.addLayout(commit_row_layout)
 
         self.main_layout.addLayout(self.controls_layout)
+        self.main_layout.addLayout(self.presets_layout)
         self.main_layout.addWidget(self.grid_table)
         self.main_layout.addLayout(self.actions_layout)
 
         self.setLayout(self.main_layout)
+
+    def _create_presets_bar(self) -> QHBoxLayout:
+        """Build the visual layout button bar for presets"""
+        presets_layout = QHBoxLayout()
+        presets_layout.setSpacing(6)
+
+        presets_label = QLabel("Presets:")
+        presets_label.setProperty("styleClass", "settings_label")
+        presets_layout.addWidget(presets_label)
+
+        icon_size = QSize(PRESET_ICON_WIDTH, PRESET_ICON_HEIGHT)
+        for preset in GRID_LAYOUT_PRESETS:
+            preset_button = QPushButton()
+            preset_button.setObjectName(f"gridPresetBtn_{preset.preset_id}")
+            preset_button.setProperty("styleClass", "grid_preset_btn")
+            preset_button.setProperty("activePreset", "false")
+            preset_button.setIcon(self._render_preset_icon(preset))
+            preset_button.setIconSize(icon_size)
+            preset_button.setToolTip(preset.tooltip)
+            preset_button.setAccessibleName(preset.label)
+            preset_button.clicked.connect(
+                lambda _checked=False, selected_preset=preset: self.apply_preset(selected_preset)
+            )
+
+            self._preset_buttons[preset.preset_id] = preset_button
+            presets_layout.addWidget(preset_button)
+
+        presets_layout.addStretch()
+        return presets_layout
+
+    @classmethod
+    def _render_preset_icon(cls, preset: GridLayoutPreset) -> QIcon:
+        """Render a preview icon for the layout preset"""
+        pixmap = QPixmap(PRESET_ICON_WIDTH * PRESET_ICON_DPR, PRESET_ICON_HEIGHT * PRESET_ICON_DPR)
+        pixmap.setDevicePixelRatio(PRESET_ICON_DPR)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        usable_width = PRESET_ICON_WIDTH - (2.0 * PRESET_ICON_PADDING)
+        usable_height = PRESET_ICON_HEIGHT - (2.0 * PRESET_ICON_PADDING)
+        cell_width = (usable_width - (preset.cols - 1) * PRESET_ICON_GAP) / preset.cols
+        cell_height = (usable_height - (preset.rows - 1) * PRESET_ICON_GAP) / preset.rows
+
+        for idx, (r_start, r_end, c_start, c_end) in enumerate(preset.spans):
+            base_color = cls.PLOT_PALETTE[idx % len(cls.PLOT_PALETTE)]
+            fill_color = QColor(base_color.red(), base_color.green(), base_color.blue(), PRESET_ICON_FILL_ALPHA)
+            stroke_color = QColor(base_color.red(), base_color.green(), base_color.blue(), PRESET_ICON_STROKE_ALPHA)
+
+            x = PRESET_ICON_PADDING + c_start * (cell_width + PRESET_ICON_GAP)
+            y = PRESET_ICON_PADDING + r_start * (cell_height + PRESET_ICON_GAP)
+            w = (c_end - c_start) * cell_width + (c_end - c_start - 1) * PRESET_ICON_GAP
+            h = (r_end - r_start) * cell_height + (r_end - r_start - 1) * PRESET_ICON_GAP
+
+            painter.setBrush(QBrush(fill_color))
+            painter.setPen(QPen(stroke_color, 1.0))
+            painter.drawRoundedRect(QRectF(x, y, w, h), PRESET_ICON_RADIUS, PRESET_ICON_RADIUS)
+
+        painter.end()
+        return QIcon(pixmap)
+
+    def apply_preset(self, preset: GridLayoutPreset) -> None:
+        """Load a preset into the designer"""
+        self.set_custom_grid(
+            rows=preset.rows,
+            cols=preset.cols,
+            custom_grid=list(preset.spans)
+        )
+
+    def _update_active_preset_highlight(self) -> None:
+        """Highlight the preset button that matches the current grid"""
+        current_rows: int = self.rows_spin.value()
+        current_cols: int = self.cols_spin.value()
+        current_spans: tuple[tuple[int, int, int, int], ...] = tuple(
+            span.as_tuple() for span in self._defined_spans
+        )
+
+        for preset in GRID_LAYOUT_PRESETS:
+            button = self._preset_buttons.get(preset.preset_id)
+            if button is None:
+                continue
+
+            is_active: bool = (
+                    preset.rows == current_rows
+                    and preset.cols == current_cols
+                    and preset.spans == current_spans
+            )
+            desired_state: str = "true" if is_active else "false"
+            if button.property("activePreset") != desired_state:
+                button.setProperty("activePreset", desired_state)
+                button.style().unpolish(button)
+                button.style().polish(button)
 
     def _connect_signals(self) -> None:
         self.rows_spin.valueChanged.connect(self._resize_grid_data)
@@ -344,7 +487,7 @@ class GridSpecDesignerWidget(QWidget):
         self.grid_table.style().polish(self.grid_table)
 
         self._redraw_table()
-    
+
     @staticmethod
     def _generate_plot_tooltip(index: int, row_span: int, col_span: int, has_x: bool, has_y: bool) -> str:
         """Generates a tooltip for a plot cell indicating its span and active axes"""
@@ -429,6 +572,7 @@ class GridSpecDesignerWidget(QWidget):
 
         self.grid_table.clearSelection()
         self._update_action_buttons_state()
+        self._update_active_preset_highlight()
 
     def _update_action_buttons_state(self) -> None:
         target_span = self._get_selected_span()
