@@ -3,15 +3,39 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QEasingCurve, QEvent, QItemSelectionModel, QModelIndex, QObject, QPropertyAnimation, QSettings, \
-    QSize, \
-    QTimer, Qt, \
-    pyqtSignal
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QItemSelectionModel,
+    QModelIndex,
+    QObject,
+    QPropertyAnimation,
+    QSettings,
+    QSize,
+    QTimer,
+    Qt,
+    pyqtSignal,
+    QThreadPool
+)
 from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette, QShortcut, QWheelEvent
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import QAbstractItemView, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, \
-    QListWidgetItem, QSplitter, QStackedWidget, QTabWidget, QTableView, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QHeaderView,
+    QListWidgetItem,
+    QSplitter,
+    QStackedWidget,
+    QTabWidget,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+    QLabel,
+    QProgressBar
+)
 from pandas import DataFrame
+from sqlalchemy import false
 
 from icons import IconBuilder, IconType
 from src.controller.data_tab_controller import DataTabController
@@ -31,8 +55,14 @@ from src.ui.models.table_settings_state import TableSettingsState
 from src.ui.status_bar import LogLevel, StatusBar
 from src.ui.theme import ThemeColors
 from src.ui.widgets.DatatypeChip import DtypeChipCreator
+from src.ui.workers import StatisticsGenerationWorker
 
 logger = logging.getLogger(__name__)
+
+LARGE_DATASET_CELL_THRESHOLD: int = 50_000
+STATISTICS_LOADING_DELAY_MS: int = 120
+STATISTICS_FADE_DURATION_MS: int = 500
+STATISTICS_LOADING_TEXT: str = "Calculating statistics..."
 
 class DataTab(QWidget):
     """Tab for viewing and manipulating data"""
@@ -61,16 +91,28 @@ class DataTab(QWidget):
         self.data_handler = data_handler
         self.status_bar = status_bar
         self.subset_manager = subset_manager
-        self.controller = DataTabController(data_handler=self.data_handler, status_bar=self.status_bar, view=self,
-                                            subset_manager=self.subset_manager)
+        self.controller = DataTabController(
+            data_handler=self.data_handler, status_bar=self.status_bar, view=self, subset_manager=self.subset_manager
+        )
         self.stats_generator = StatisticsGenerator()
         self.plot_tab = None
         self.data_table: MainDataTableView | None = None
-        self.stats_text = None
-        self.data_tabs = None
+        self.stats_text: QWebEngineView | None = None
+        self.stats_container: QStackedWidget | None = None
+        self.stats_loading_widget: QWidget | None = None
+        self.data_tabs: QTabWidget | None = None
         self.subset_view_label = None
         self.aggregation_view_label = None
         self.is_editing: bool = False
+
+        # Statitics loading params
+        self._is_statistics_stale: bool = True
+        self._is_statistics_loading: bool = False
+        self._statistics_generation_token: int = 0
+        self._stats_loading_timer: QTimer = QTimer(self)
+        self._stats_loading_timer.setSingleShot(True)
+        self._stats_loading_timer.setInterval(STATISTICS_LOADING_DELAY_MS)
+        self._stats_loading_timer.timeout.connect(self._show_statistics_loading_indicator)
 
         self.table_settings = TableSettingsState()
 
@@ -233,6 +275,7 @@ class DataTab(QWidget):
         self.data_tabs = QTabWidget()
         self._setup_data_table()
         self._setup_stats_and_test_tabs()
+        self.data_tabs.currentChanged.connect(self._on_data_tab_changed)
         layout.addWidget(self.data_tabs, 1)
 
     def _setup_data_table(self) -> None:
@@ -276,8 +319,15 @@ class DataTab(QWidget):
 
         self.stats_opacity_effect = QGraphicsOpacityEffect(self.stats_text)
         self.stats_text.setGraphicsEffect(self.stats_opacity_effect)
-        stats_icon: QIcon | QIcon = IconBuilder.build(IconType.ExploreStatisticsIcon)
-        self.data_tabs.addTab(self.stats_text, stats_icon, "Statistics")
+
+        self.stats_loading_widget = self._create_statistics_loading_widget()
+        self.stats_container = QStackedWidget()
+        self.stats_container.addWidget(self.stats_text)
+        self.stats_container.addWidget(self.stats_loading_widget)
+        self.stats_container.setCurrentWidget(self.stats_text)
+
+        stats_icon: QIcon = IconBuilder.build(IconType.ExploreStatisticsIcon)
+        self.data_tabs.addTab(self.stats_container, stats_icon, "Statistics")
 
         # Test results tab
         self.test_results_text = QWebEngineView()
@@ -286,6 +336,29 @@ class DataTab(QWidget):
         self.set_test_results_greeting()
         test_result_icon: QIcon | QIcon = IconBuilder.build(IconType.Calculator)
         self.data_tabs.addTab(self.test_results_text, test_result_icon, "Test Results")
+
+    def _create_statistics_loading_widget(self) -> QWidget:
+        """Build the loading indicator widget showing while large dataset statistics are computed"""
+        loading_widget: QWidget = QWidget(self)
+        loading_widget.setObjectName("StatisticsLoadingWidget")
+
+        loading_layout: QVBoxLayout = QVBoxLayout(loading_widget)
+        loading_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        loading_layout.setSpacing(12)
+
+        loading_label: QLabel = QLabel(STATISTICS_LOADING_TEXT, loading_widget)
+        loading_label.setObjectName("StatisticsLoadingLabel")
+        loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        loading_progress: QProgressBar = QProgressBar(loading_widget)
+        loading_progress.setObjectName("StatisticsLoadingProgress")
+        loading_progress.setRange(0, 0)
+        loading_progress.setTextVisible(False)
+        loading_progress.setFixedWidth(240)
+
+        loading_layout.addWidget(loading_label)
+        loading_layout.addWidget(loading_progress, 0, Qt.AlignmentFlag.AlignHCenter)
+        return loading_widget
 
     def _setup_right_panel(self) -> QWidget:
         """Sets up the right side operations panel"""
@@ -418,8 +491,7 @@ class DataTab(QWidget):
         if hasattr(self, "data_table") and self.data_table is not None:
             self.data_table.setModel(None)
 
-        if hasattr(self, "stats_text") and self.stats_text is not None:
-            self.stats_text.setHtml("")
+        self._reset_statistics_state()
 
         if hasattr(self, "test_results_text") and self.test_results_text is not None:
             self.set_test_results_greeting()
@@ -717,36 +789,139 @@ class DataTab(QWidget):
         """Helper to swtich to the plot tab"""
         self.request_switch_to_plot.emit()
 
-    def update_statistics(self) -> None:
-        """Update statistics display"""
+    def mark_statistics_stale(self) -> None:
+        """Mark the statistics tab report as outdated and invalidate jobs"""
+        self._is_statistics_stale = True
+        self._is_statistics_loading = False
+        self._statistics_generation_token += 1
+        self._stats_loading_timer.stop()
+
+    def _is_statistics_tab_active(self) -> bool:
+        """Return True when the statistics tab is currently selected"""
+        if self.data_tabs is None or self.stats_container is None:
+            return False
+        return self.data_tabs.currentWidget() is self.stats_container
+
+    def _on_data_tab_changed(self, index: int) -> None:
+        """Regenerate statistics when switching to a stale statistics tab"""
+        if self.data_tabs is None or self.stats_container is None:
+            return
+
+        if self.data_tabs.widget(index) is not self.stats_container:
+            return
+
+        if not self._is_statistics_stale or self.data_handler.df is None:
+            return
+
+        self._start_statistics_generation()
+
+    def update_statistics(self, force: bool = False) -> None:
+        """Update the statistics tab when active"""
+
         if self.data_handler.df is None:
+            self._reset_statistics_state()
             return
 
-        try:
-            info: dict[str, Any] = self.data_handler.get_data_info()
-            df: DataFrame = self.data_handler.df
-        except Exception as UpdateStatisticsError:
-            self.stats_text.setHtml(
-                f"<p style='color: red;'>Error loading data info: {str(UpdateStatisticsError)}</p>"
-            )
+        if not force and not self._is_statistics_tab_active():
+            self.mark_statistics_stale()
             return
 
-        # Generate HTML
-        final_html: str = self.stats_generator.generate_html(df, info)
+        self._start_statistics_generation()
+
+    def _start_statistics_generation(self) -> None:
+        """Async HTML report generation for the current DataFrame"""
+        df: DataFrame | None = self.data_handler.df
+        if df is None or self.stats_text is None:
+            return
+
+        self._statistics_generation_token += 1
+        generation_token: int = self._statistics_generation_token
+        self._is_statistics_loading = True
+        self._stats_loading_timer.stop()
+
+        df_snapshot: DataFrame = df.copy(deep=False)
+        if df_snapshot.size >= LARGE_DATASET_CELL_THRESHOLD:
+            self._show_statistics_loading_indicator()
+        else:
+            self._stats_loading_timer.start()
+
+        worker: StatisticsGenerationWorker = StatisticsGenerationWorker(
+            df=df_snapshot,
+            generator=self.stats_generator,
+            generation_token=generation_token
+        )
+        worker.signals.finished.connect(self._on_statistics_generated)
+        worker.signals.error.connect(self._on_statistics_generation_error)
+        QThreadPool.globalInstance().start(worker)
+
+    def _show_statistics_loading_indicator(self) -> None:
+        """Display the loading indicator if statistcs generation is still in progress"""
+        if not self._is_statistics_loading:
+            return
+
+        if self.stats_container is None or self.stats_loading_widget is None:
+            return
+
+        self.stats_container.setCurrentWidget(self.stats_loading_widget)
+
+    def _on_statistics_generated(self, generation_token: int, final_html: str) -> None:
+        """Render the generated HTML if result is matching request"""
+        if generation_token != self._statistics_generation_token:
+            return
+        if self.stats_text is None or self.stats_container is None:
+            return
+
+        self._stats_loading_timer.stop()
+        self._is_statistics_loading = False
+        self._is_statistics_stale = False
+
+        self.stats_container.setCurrentWidget(self.stats_text)
         self.stats_text.setHtml(final_html)
+        self._animate_statistics_reveal()
 
+    def _on_statistics_generation_error(self, generation_token: int, error_message: str) -> None:
+        """Display error message when generation of statistics has failed"""
+        if generation_token != self._statistics_generation_token:
+            return
+        if self.stats_text is None or self.stats_container is None:
+            return
+
+        self._stats_loading_timer.stop()
+        self._is_statistics_loading = False
+        logger.error("Error generating statistics report: %s", error_message)
+
+        self.stats_container.setCurrentWidget(self.stats_text)
+        self.stats_text.setHtml(
+            f"<p style='color: red;'>Error loading data info: {error_message}</p>"
+        )
+
+    def _animate_statistics_reveal(self) -> None:
+        """Fade in statistics web view after new HTML is loaded"""
         self.stats_animation = QPropertyAnimation(self.stats_opacity_effect, b"opacity")
-        self.stats_animation.setDuration(500)
+        self.stats_animation.setDuration(STATISTICS_FADE_DURATION_MS)
         self.stats_animation.setStartValue(0.0)
         self.stats_animation.setEndValue(1.0)
         self.stats_animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
         self.stats_animation.start()
 
+    def _reset_statistics_state(self) -> None:
+        """INValidate pending statistics and clear the statistics view"""
+        self._statistics_generation_token += 1
+        self._is_statistics_loading = False
+        self._is_statistics_stale = False
+        self._stats_loading_timer.stop()
+
+        if self.stats_container is not None and self.stats_text is not None:
+            self.stats_container.setCurrentWidget(self.stats_text)
+        if self.stats_text is not None:
+            self.stats_text.setHtml("")
+
     def clear(self):
         """Clear the data tab contents and restore the initial empty view"""
         if hasattr(self, "model"):
             del self.model
-        self.stats_text.setHtml("")
+
+        self._reset_statistics_state()
         if hasattr(self, "test_results_text"):
             self.set_test_results_greeting()
 

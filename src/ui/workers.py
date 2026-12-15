@@ -17,6 +17,7 @@ from src.core.project_file_info import ProjectFileMetadata, gather_project_file_
 if TYPE_CHECKING:
     from src.core.project_manager import ProjectManager
     from src.core.subset_manager import SubsetManager
+    from src.ui.components.statistics_generator import StatisticsDataInfo, StatisticsGenerator
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -564,3 +565,32 @@ class InternetConnectionCheckWorker(QRunnable):
         except OSError:
             status = IconType.InternetOff
         self.signals.finished.emit(status)
+
+class StatisticsWorkerSignals(QObject):
+    finished = pyqtSignal(int, str)
+    error = pyqtSignal(int, str)
+
+class StatisticsGenerationWorker(QRunnable):
+    """Background worker that computes dataset metadata and renders the statistics HTML report"""
+
+    def __init__(
+            self,
+            df: pd.DataFrame,
+            generator: "StatisticsGenerator",
+            generation_token: int
+    ) -> None:
+        super().__init__()
+        self.df: pd.DataFrame = df
+        self.generator: "StatisticsGenerator" = generator
+        self.generation_token: int = generation_token
+        self.signals: StatisticsWorkerSignals = StatisticsWorkerSignals()
+
+    @pyqtSlot()
+    def run(self) -> None:
+        try:
+            info: "StatisticsDataInfo" = self.generator.build_data_info(self.df)
+            html: str = self.generator.generate_html(self.df, info)
+            self.signals.finished.emit(self.generation_token, html)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as err:
+            logger.error("Failed to generate statistics report: %s", err)
+            self.signals.error.emit(self.generation_token, str(err))

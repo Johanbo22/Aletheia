@@ -1,25 +1,40 @@
 import traceback
 from pathlib import Path
+from typing import TypedDict
 
 import pandas as pd
 
 from src.core.resource_loader import get_resource_path
 
+class StatisticsDataInfo(TypedDict):
+    """Structured metadata required to build the HTML statistics report"""
+    shape: tuple[int, int]
+    columns: list[str]
+    dtypes: dict[str, str]
+    missing_values: dict[str, int]
+    memory_usage: dict[str, int]
+
 class StatisticsGenerator:
-    """
-    Generates HTML statistics reports for DataFrames for the statistics tab
-    """
-    
-    def generate_html(self, df: pd.DataFrame, info: dict) -> str:
+    """Generates HTML statistics reports for DataFrames for the statistics tab"""
+
+    @staticmethod
+    def build_data_info(df: pd.DataFrame) -> StatisticsDataInfo:
+        """Build dataset metadata required for report generation"""
+        return {
+            "shape"         : (int(df.shape[0]), int(df.shape[1])),
+            "columns"       : [str(col) for col in df.columns],
+            "dtypes"        : {str(col): str(dtype) for col, dtype in df.dtypes.items()},
+            "missing_values": {str(col): int(count) for col, count in df.isnull().sum().items()},
+            "memory_usage"  : {str(col): int(mem) for col, mem in df.memory_usage(deep=False).items()},
+        }
+
+    def generate_html(self, df: pd.DataFrame, info: StatisticsDataInfo) -> str:
         """
-        Generates a complete HTML report based on the given dataframe and information
-        
-        Args:
-            df (pd.DataFrame): The dataframe to analyze
-            info (dict): Metadata and statistics about the dataframe
-            
-        Returns:
-            str: The formatted HTML string
+        Generate a complete HTML report for the given DataFrame and metadata.
+
+        :param df: The DataFrame to analyse.
+        :param info: Metadata dictionary describing the DataFrame.
+        :returns: The formatted HTML document string.
         """
         try:
             css_content, js_content = self._load_assets()
@@ -27,21 +42,21 @@ class StatisticsGenerator:
             error_msg = f"Failed t load CSS/HTML templates: {str(LoadHTMLError)}"
             traceback.print_exc()
             return f"<p style='color: red;'>{error_msg}</p>"
-    
+
         body_html = ""
-        
+
         # Dataset Overview
         body_html += self._generate_overview_section(df, info)
-        
+
         # Column information
         body_html += self._generate_column_info_section(info)
-        
+
         # Numeric statistics
         body_html += self._generate_numeric_statistics(df)
-        
+
         # Correlation matrix
         body_html += self._generate_correlation_matrix(df)
-        
+
         # Categorical statistics
         body_html += self._generate_categorical_statistics(df)
 
@@ -60,7 +75,7 @@ class StatisticsGenerator:
                 </html>
                 """
         return html_template
-    
+
     def _load_assets(self) -> tuple[str, str]:
         """Loads CSS and JavaScript template from the resource module"""
         css_file_path = Path(get_resource_path("../resources/statistics_style.css"))
@@ -76,24 +91,24 @@ class StatisticsGenerator:
         js_content = js_file_path.read_text(encoding="UTF-8")
 
         return css_content, js_content
-    
+
     def _generate_overview_section(self, df: pd.DataFrame, info: dict) -> str:
         """Generates the general overview section of the statistics"""
         html = "<h2>Dataset Overview</h2>"
         html += "<div class='overview-grid'>"
-        
+
         # Total Rows Card
         html += "<div class='stat-card'>"
         html += "<div class='stat-label'>Total Rows</div>"
         html += f"<div class='stat-value'>{info.get('shape', [0])[0]:,}</div>"
         html += "</div>"
-        
+
         # Total Columns Card
         html += "<div class='stat-card'>"
         html += "<div class='stat-label'>Total Columns</div>"
         html += f"<div class='stat-value'>{len(info.get('columns', []))}</div>"
         html += "</div>"
-        
+
         # Memory usage information Card
         try:
             memory_dict = info.get("memory_usage", {})
@@ -105,26 +120,26 @@ class StatisticsGenerator:
                 memory_str = f"{total_memory:.2f} KB"
         except Exception:
             memory_str = "N/A"
-        
+
         html += "<div class='stat-card'>"
         html += "<div class='stat-label'>Memory Usage</div>"
         html += f"<div class='stat-value'>{memory_str}</div>"
         html += "</div>"
-        
+
         # Missing Values Card
         try:
             total_missing = sum(info.get("missing_values", {}).values())
         except Exception:
             total_missing = 0
-        
+
         html += "<div class='stat-card' style='border-left-color: " + ("#ef4444" if total_missing > 0 else "#22c55e") + "'>"
         html += "<div class='stat-label'>Missing Values</div>"
         html += f"<div class='stat-value'>{total_missing:,}</div>"
         html += "</div>"
-        
+
         html += "</div>"
         return html
-    
+
     def _generate_column_info_section(self, info: dict) -> str:
         """Generates the information table of the columns"""
         html = "<h2>Column Information</h2>"
@@ -138,7 +153,7 @@ class StatisticsGenerator:
 
         total_rows = info.get("shape", [0])[0]
         total_missing_check = 0
-        
+
         for col in info.get("columns", []):
             try:
                 dtype = str(info.get("dtypes", {}).get(col, "Unknown"))
@@ -146,7 +161,7 @@ class StatisticsGenerator:
                 total_missing_check += missing
                 non_null = total_rows - missing
                 missing_pct = (missing / total_rows * 100) if total_rows > 0 else 0
-                
+
                 # Assign modern badges for missing percentages
                 if missing_pct > 50:
                     badge_html = f"<span class='badge badge-danger'>{missing_pct:.1f}%</span>"
@@ -156,7 +171,7 @@ class StatisticsGenerator:
                     badge_html = f"<span class='badge badge-info'>{missing_pct:.1f}%</span>"
                 else:
                     badge_html = f"<span class='badge badge-success'>0.0%</span>"
-                
+
                 html += "<tr>"
                 html += f"<td><strong>{col}</strong></td>"
                 html += f"<td>{dtype}</td>"
@@ -166,33 +181,33 @@ class StatisticsGenerator:
                 html += "</tr>"
             except Exception:
                 continue
-        
+
         html += "</table>"
         html += "</div>"
-        
+
         # Warning for missing values
         if total_missing_check > 0:
             high_missing_cols = [col for col, missing in info.get("missing_values", {}).items() if missing > 0]
-            
+
             if high_missing_cols:
                 html += "<div class='warning-box'>"
                 html += f"<strong>Data Quality Alert:</strong> {len(high_missing_cols)} column(s) contain missing values. "
                 html += "Consider applying data cleaning operations."
                 html += "</div>"
-        
+
         return html
-    
+
     def _generate_numeric_statistics(self, df: pd.DataFrame) -> str:
         """Generates the descriptive statistics for numerical columns"""
         html = ""
         try:
             numeric_df = df.select_dtypes(include=["int64", "int32", "float64", "float32"])
-            
+
             if len(numeric_df.columns) > 0:
                 html += "<h2>Descriptive Statistics for Numerical Columns </h2>"
                 html += "<div class='table-container'>"
                 df_describe = numeric_df.describe()
-                
+
                 html += "<table>"
                 html += "<tr><th>Statistics</th>"
                 for col in df_describe.columns:
@@ -201,8 +216,8 @@ class StatisticsGenerator:
 
                 stats_labels = {
                     "count": "Count", "mean": "Mean", "std": "Standard Deviation",
-                    "min": "Minimum", "25%": "25th Percentile", "50%": "Median",
-                    "75%": "75th Percentile", "max": "Maximum",
+                    "min"  : "Minimum", "25%": "25th Percentile", "50%": "Median",
+                    "75%"  : "75th Percentile", "max": "Maximum",
                 }
 
                 for stat in df_describe.index:
@@ -218,9 +233,9 @@ class StatisticsGenerator:
                 html += "</table></div>"
         except Exception as UpdateNumericalStatisticsError:
             html += f"<div class='warning-box'>Unable to calculate numeric statistics: {str(UpdateNumericalStatisticsError)}</div>"
-        
+
         return html
-    
+
     def _generate_correlation_matrix(self, df: pd.DataFrame) -> str:
         """Generates the correlation matrix table"""
         html = ""
@@ -247,7 +262,7 @@ class StatisticsGenerator:
                     html += f"<tr><td><strong>{idx}</strong></td>"
                     for col in corr.columns:
                         value = corr.loc[idx, col]
-                        
+
                         # Color coding
                         cell_style = ""
                         if abs(value) >= 0.8 and idx != col:
@@ -261,7 +276,7 @@ class StatisticsGenerator:
                     html += "</tr>"
 
                 html += "</table></div>"
-                
+
                 html += "<div class='legend-box'>"
                 html += "<strong>Legend:</strong>"
                 html += "<div class='legend-item'><div class='legend-color' style='background: #bbf7d0;'></div> Strong (≥0.8)</div>"
@@ -269,9 +284,9 @@ class StatisticsGenerator:
                 html += "</div>"
         except Exception as UpdateCorrelationMatrixError:
             html += f"<div class='warning-box'>Unable to calculate correlation matrix: {str(UpdateCorrelationMatrixError)}</div>"
-            
+
         return html
-    
+
     def _generate_categorical_statistics(self, df: pd.DataFrame) -> str:
         """Generates statistics for categorical columns."""
         html = ""
@@ -305,5 +320,5 @@ class StatisticsGenerator:
                 html += "</table></div>"
         except Exception as UpdateCategoricalStatisticsError:
             html += f"<div class='warning-box'>Unable to calculate categorical statistics: {str(UpdateCategoricalStatisticsError)}</div>"
-            
+
         return html

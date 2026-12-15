@@ -87,3 +87,22 @@ QTableCornerButton::section {
     margin: 0px;
     padding: 0px 8px;
 }
+
+#StatisticsLoadingWidget {
+    background-color: #f1f5f9;
+}
+#StatisticsLoadingLabel {
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+#StatisticsLoadingProgress {
+    background-color: #e2e8f0;
+    border: none;
+    border-radius: 4px;
+    max-height: 8px;
+}
+#StatisticsLoadingProgress::chunk {
+    background-color: #3b82f6;
+    border-radius: 4px;
+}
