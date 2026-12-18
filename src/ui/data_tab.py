@@ -3,39 +3,12 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import (
-    QEasingCurve,
-    QEvent,
-    QItemSelectionModel,
-    QModelIndex,
-    QObject,
-    QPropertyAnimation,
-    QSettings,
-    QSize,
-    QTimer,
-    Qt,
-    pyqtSignal,
-    QThreadPool
-)
+from PyQt6.QtCore import (QEasingCurve, QEvent, QItemSelectionModel, QModelIndex, QObject, QPropertyAnimation, QSettings, QSize, QThreadPool, QTimer, Qt, pyqtSignal)
 from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette, QShortcut, QWheelEvent
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import (
-    QAbstractItemView,
-    QGraphicsOpacityEffect,
-    QHBoxLayout,
-    QHeaderView,
-    QListWidgetItem,
-    QSplitter,
-    QStackedWidget,
-    QTabWidget,
-    QTableView,
-    QVBoxLayout,
-    QWidget,
-    QLabel,
-    QProgressBar
-)
+from PyQt6.QtWidgets import (QAbstractItemView, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel, QListWidgetItem, QProgressBar, QSplitter, QStackedWidget, QTabWidget,
+                             QTableView, QVBoxLayout, QWidget)
 from pandas import DataFrame
-from sqlalchemy import false
 
 from icons import IconBuilder, IconType
 from src.controller.data_tab_controller import DataTabController
@@ -566,6 +539,7 @@ class DataTab(QWidget):
         panel: DataOperationsPanel = self.operations_panel
 
         DtypeChipCreator.sync_combobox(panel.filtering_tab.filter_column, df, columns)
+        self.controller.on_filter_column_changed(panel.filtering_tab.filter_column.currentText())
 
         hidden_cols = self.controller.column_controller.hidden_columns
         panel.columns_tab.set_columns(columns, hidden_cols, df=df)

@@ -11,6 +11,7 @@ from icons import IconBuilder, IconType
 
 from src.ui.components.data_tabs import CleaningTab, FilteringTab, ColumnsTab, TransformTab, DatetimeTab, SubsetsTab, \
     HistoryTab
+from src.ui.components.data_tabs.filtering_tab import QuickFilterParameters
 
 class DataOperationsPanel(QWidget):
     """
@@ -26,8 +27,6 @@ class DataOperationsPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-
-
 
         self.ops_tabs = QTabWidget()
         self.ops_tabs.setObjectName("ops_tabs")
@@ -68,7 +67,7 @@ class DataOperationsPanel(QWidget):
         layout.addLayout(bottom_bar_layout)
 
     # Getters
-    def get_filter_parameters(self) -> tuple[str, str, str]:
+    def get_filter_parameters(self) -> QuickFilterParameters:
         return self.filtering_tab.get_filter_parameters()
 
     def get_selected_columns(self) -> list[str]:

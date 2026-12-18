@@ -15,9 +15,9 @@ import pandas as pd
 
 from resources.version import APPLICATION_NAME
 from src.core.plot_engine_objects.legend_placement import (
-LegendPlacement,
-ResolvedLegendPlacement,
-resolve_legend_placement
+    LegendPlacement,
+    ResolvedLegendPlacement,
+    resolve_legend_placement
 )
 
 class CodeExporter:
@@ -28,7 +28,7 @@ class CodeExporter:
     This class is providing a reproducible artifact of the user's workflow
     to ensure greater interoperability.
     """
-    
+
     def __init__(self) -> None:
         self.imports: Set[str] = set()
         self.script_lines: List[str] = []
@@ -47,17 +47,17 @@ class CodeExporter:
             "from sqlalchemy import create_engine",
             "from sqlalchemy.sql import text"
         ])
-        
+
         plot_type = plot_config.get("plot_type")
         axes_cfg = plot_config.get("axes", {})
-        
+
         if axes_cfg.get("datetime", {}).get("enabled"):
             self.imports.add("import matplotlib.dates as mdates")
-        
+
         if axes_cfg.get("x_axis", {}).get("max_ticks", 10) < 30 or \
-           axes_cfg.get("y_axis", {}).get("max_ticks", 10) < 30:
+                axes_cfg.get("y_axis", {}).get("max_ticks", 10) < 30:
             self.imports.add("from matplotlib.ticker import MaxNLocator")
-        
+
         scatter_analysis = plot_config.get("advanced", {}).get("scatter", {})
         if any([
             scatter_analysis.get("show_regression"),
@@ -125,11 +125,11 @@ class CodeExporter:
     def _generate_data_loader(self, data_filepath: str, source_info: Dict[str, Any]) -> str:
         """Generates the data loading section."""
         lines = ["", "def load_data():", "    \"\"\"Load data from source.\"\"\""]
-        
+
         if source_info.get("last_db_connection_string") and source_info.get("last_db_query"):
             conn_string = self._clean_value(source_info.get("last_db_connection_string"))
             query = self._clean_value(source_info.get("last_db_query"))
-            
+
             lines.extend([
                 "    print('Loading data from Database...')",
                 f"    connection_string = {conn_string}",
@@ -171,7 +171,7 @@ class CodeExporter:
                 "        print(f'Failed to load Google Sheet: {e}')",
                 "        return None"
             ])
-            
+
         else:
             filepath_str = self._clean_value(data_filepath)
             ext = Path(data_filepath).suffix.lower()
@@ -180,7 +180,7 @@ class CodeExporter:
                 "    print(f'Loading data from {filepath}...')",
                 "    try:"
             ])
-            
+
             if ext in ['.xlsx', '.xls']:
                 lines.append("        df = pd.read_excel(filepath)")
             elif ext == '.json':
@@ -189,7 +189,7 @@ class CodeExporter:
                 lines.append("        df = pd.read_csv(filepath, sep='\\t')")
             else:
                 lines.append("        df = pd.read_csv(filepath)")
-                
+
             lines.extend([
                 "        print('Data loaded successfully.')",
                 "        return df",
@@ -197,7 +197,7 @@ class CodeExporter:
                 "        print(f'Failed to load local file: {e}')",
                 "        return None"
             ])
-            
+
         lines.append("\n")
         return "\n".join(lines)
 
@@ -210,27 +210,28 @@ class CodeExporter:
                 "    return df"
             ])
             return "\n".join(lines)
-            
+
         lines.extend([
             "    print('Applying data operations...')",
             "    df_processed = df.copy()"
         ])
-        
+
         for i, op in enumerate(data_operations):
             op_type = op.get("type")
-            lines.append(f"\n    # Operation {i+1}: {op_type}")
-            
+            lines.append(f"\n    # Operation {i + 1}: {op_type}")
+
             try:
                 if op_type == "filter":
                     col = self._clean_value(op['column'])
                     cond = op['condition']
-                    val = op['value'] 
-                    
+                    val = op['value']
+                    case_sensitive = op.get('case_sensitive', True)
+
                     allowed_ops = {"==", "!=", ">", "<", ">=", "<=", "contains", "in"}
                     if cond not in allowed_ops:
                         lines.append(f"    # Warning: Skipping unsafe/unknown filter condition '{cond}'")
                         continue
-                    
+
                     val_str = self._clean_value(val)
                     lines.extend([
                         "    try:",
@@ -243,19 +244,40 @@ class CodeExporter:
                     ])
 
                     if cond == "contains":
-                        lines.append(f"    df_processed = df_processed[df_processed[{col}].astype(str).str.contains(str(filter_val), na=False, regex=False)]")
+                        lines.append(
+                            f"    df_processed = df_processed[df_processed[{col}].notna() & "
+                            f"df_processed[{col}].astype(str).str.contains(str(filter_val), case={case_sensitive}, na=False, regex=False)]"
+                        )
                     elif cond == "in":
                         val_list = [val] if not isinstance(val, (list, tuple, set)) else val
-                        lines.append(f"    df_processed = df_processed[df_processed[{col}].isin({self._clean_value(val_list)})]")
+                        if not case_sensitive:
+                            folded_list = [str(item).casefold() for item in val_list]
+                            lines.append(
+                                f"    df_processed = df_processed[df_processed[{col}].notna() & "
+                                f"df_processed[{col}].astype(str).str.casefold().isin({self._clean_value(folded_list)})]"
+                            )
+                        else:
+                            lines.append(f"    df_processed = df_processed[df_processed[{col}].isin({self._clean_value(val_list)})]")
+                    elif not case_sensitive and cond in {"==", "!=", ">", "<", ">=", "<="}:
+                        if cond == "!=":
+                            lines.append(
+                                f"    df_processed = df_processed[df_processed[{col}].isna() | "
+                                f"(df_processed[{col}].astype(str).str.casefold() != str(filter_val).casefold())]"
+                            )
+                        else:
+                            lines.append(
+                                f"    df_processed = df_processed[df_processed[{col}].notna() & "
+                                f"(df_processed[{col}].astype(str).str.casefold() {cond} str(filter_val).casefold())]"
+                            )
                     else:
                         lines.append(f"    df_processed = df_processed[df_processed[{col}] {cond} filter_val]")
-                
+
                 elif op_type == "drop_duplicates":
                     lines.append("    df_processed = df_processed.drop_duplicates()")
-                
+
                 elif op_type == "drop_missing":
                     lines.append("    df_processed = df_processed.dropna()")
-                
+
                 elif op_type == "fill_missing":
                     method_raw = op.get('method', 'ffill')
                     if method_raw in ['ffill', 'bfill']:
@@ -263,16 +285,16 @@ class CodeExporter:
                     else:
                         method_str = self._clean_value(method_raw)
                         lines.append(f"    df_processed = df_processed.fillna(value={method_str})")
-                
+
                 elif op_type == "drop_column":
                     col = self._clean_value(op['column'])
                     lines.append(f"    df_processed = df_processed.drop(columns=[{col}])")
-                
+
                 elif op_type == "rename_column":
                     old = self._clean_value(op['old_name'])
                     new = self._clean_value(op['new_name'])
                     lines.append(f"    df_processed = df_processed.rename(columns={{{old}: {new}}})")
-                
+
                 elif op_type == "change_data_type":
                     col = self._clean_value(op['column'])
                     new_type = op['new_type']
@@ -286,17 +308,17 @@ class CodeExporter:
                         lines.append(f"    df_processed[{col}] = df_processed[{col}].astype('category')")
                     elif new_type == "datetime":
                         lines.append(f"    df_processed[{col}] = pd.to_datetime(df_processed[{col}], errors='coerce', utc=True)")
-                
+
                 elif op_type == "aggregate":
                     group_by = op['group_by']
                     agg_cols = op['agg_columns']
                     agg_func = op['agg_func']
                     agg_dict = ", ".join([f"{self._clean_value(c)}: {self._clean_value(agg_func)}" for c in agg_cols])
                     lines.append(f"    df_processed = df_processed.groupby({self._clean_value(group_by)}).agg({{{agg_dict}}}).reset_index()")
-            
+
             except Exception as e:
                 lines.append(f"    # FAILED TO PARSE OPERATION: {op} -> {e}")
-        
+
         lines.append("\n    print('Data operations applied.')")
         lines.append("    return df_processed")
         return "\n".join(lines)
@@ -305,14 +327,14 @@ class CodeExporter:
         """Helper to generate scatter plot analysis code."""
         lines = []
         scatter_cfg = get_cfg("advanced.scatter", {})
-        
+
         # Guard against generating regression logic if there's no valid Y-axis selected
         if y_col_str in ["'None'", '"None"', "None"]:
             return lines
 
         if not any([
-            scatter_cfg.get("show_regression"), scatter_cfg.get("show_ci"), 
-            scatter_cfg.get("show_r2"), scatter_cfg.get("show_rmse"), 
+            scatter_cfg.get("show_regression"), scatter_cfg.get("show_ci"),
+            scatter_cfg.get("show_r2"), scatter_cfg.get("show_rmse"),
             scatter_cfg.get("show_equation"), scatter_cfg.get("error_bars", "None") != "None"
         ]):
             return lines
@@ -331,11 +353,11 @@ class CodeExporter:
             "            x_line = np.linspace(x_data_raw.min(), x_data_raw.max(), 100)",
             "            y_line = slope * x_line + intercept"
         ])
-        
+
         if scatter_cfg.get("show_regression"):
             lines.append("            # Plot regression line")
-            lines.append(f"            ax.plot({ 'y_line, x_line' if flip_axes else 'x_line, y_line'}, color='red', ls='-', lw=2, label='Linear Fit', gid='regression_line')")
-        
+            lines.append(f"            ax.plot({'y_line, x_line' if flip_axes else 'x_line, y_line'}, color='red', ls='-', lw=2, label='Linear Fit', gid='regression_line')")
+
         if scatter_cfg.get("show_ci"):
             lines.extend([
                 "            # Calculate and plot confidence interval",
@@ -349,16 +371,18 @@ class CodeExporter:
                 "            margin = t_val * se_line"
             ])
             if flip_axes:
-                lines.append("            ax.fill_betweenx(x_line, y_line - margin, y_line + margin, color='red', alpha=0.15, label=f'{int(confidence*100)}% CI', gid='confidence_interval')")
+                lines.append(
+                    "            ax.fill_betweenx(x_line, y_line - margin, y_line + margin, color='red', alpha=0.15, label=f'{int(confidence*100)}% CI', gid='confidence_interval')")
             else:
-                lines.append("            ax.fill_between(x_line, y_line - margin, y_line + margin, color='red', alpha=0.15, label=f'{int(confidence*100)}% CI', gid='confidence_interval')")
+                lines.append(
+                    "            ax.fill_between(x_line, y_line - margin, y_line + margin, color='red', alpha=0.15, label=f'{int(confidence*100)}% CI', gid='confidence_interval')")
 
         lines.extend([
             "            # Prepare stats text",
             "            stats_text = []",
             f"            eq_x, eq_y = ('y', 'x') if {flip_axes} else ('x', 'y')"
         ])
-        
+
         if scatter_cfg.get("show_equation"):
             lines.extend([
                 "            op = '+' if intercept >= 0 else '-'",
@@ -372,7 +396,7 @@ class CodeExporter:
                 "            rmse = np.sqrt(np.mean((y_data_raw - y_pred)**2))",
                 "            stats_text.append(f'RMSE = {rmse:.4f}')"
             ])
-        
+
         lines.extend([
             "            if stats_text:",
             "                textstr = '\\n'.join(stats_text)",
@@ -382,7 +406,7 @@ class CodeExporter:
 
         error_bar_type = scatter_cfg.get("error_bars", "None")
         if error_bar_type == "Standard Deviation":
-            lines.append("            # (Standard Deviation error bar export is complex, skipping for now)") 
+            lines.append("            # (Standard Deviation error bar export is complex, skipping for now)")
         elif error_bar_type == "Standard Error":
             lines.extend([
                 "            # Add Standard Error bars",
@@ -402,7 +426,7 @@ class CodeExporter:
             "        print(f'Failed to add scatter analysis: {e}')",
             "        traceback.print_exc()"
         ])
-        
+
         return lines
 
     def _get_cfg(self, config: Dict[str, Any], path: str, default: Any = None) -> Any:
@@ -415,7 +439,7 @@ class CodeExporter:
             return val
         except (KeyError, TypeError, AttributeError):
             return default
-    
+
     def _generate_figure_setup(self, config: Dict[str, Any]) -> List[str]:
         """Generate the code for the figure initialization and global styling params"""
         lines = ["\n    # --- 1. Set up Figure and Style ---"]
@@ -450,13 +474,17 @@ class CodeExporter:
             sharey = subplots_cfg.get("sharey", False)
 
             kwargs = []
-            if sharex: kwargs.append("sharex=True")
-            if sharey: kwargs.append("sharey=True")
-            if subplot_kwargs: kwargs.append(
-                f"subplot_kw={{{self._clean_value('projection')}: {self._clean_value('3d')}}}")
+            if sharex:
+                kwargs.append("sharex=True")
+            if sharey:
+                kwargs.append("sharey=True")
+            if subplot_kwargs:
+                kwargs.append(
+                    f"subplot_kw={{{self._clean_value('projection')}: {self._clean_value('3d')}}}")
 
             kwargs_str = ", ".join(kwargs)
-            if kwargs_str: kwargs_str = ", " + kwargs_str
+            if kwargs_str:
+                kwargs_str = ", " + kwargs_str
 
             lines.append(
                 f"    fig, axes = plt.subplots({rows}, {cols}, figsize=({width}, {height}), dpi={dpi}{kwargs_str})")
@@ -479,7 +507,7 @@ class CodeExporter:
             lines.append(f"    ax.set_facecolor({face_color})")
 
         return lines
-    
+
     def _generate_data_prep(self, df: pd.DataFrame, config: Dict[str, Any], x_col: str, y_cols: List[str]) -> List[str]:
         """Generate the code used to preprare datetime data"""
         lines = ["\n    # --- 2. Data Preparation ---"]
@@ -555,7 +583,7 @@ class CodeExporter:
                     f"    print(f'Note: processing full dataset, but UI was viewing subset: {{ {subset_name} }}')")
 
         return lines
-    
+
     def _generate_plot_dispatch(self, config: Dict[str, Any], x_col: str, y_cols: List[str], hue: str, palette: str) -> List[str]:
         """Method to call the specific plot generation based on plot type"""
         lines = ["\n    # --- 3. Generate Plot ---"]
@@ -564,44 +592,63 @@ class CodeExporter:
 
         alpha = self._get_cfg(config, "advanced.global_alpha", 1.0)
         flip = self._get_cfg(config, "axes.flip_axes", False)
-        
+
         ctx = {
-            "x": x_col, 
-            "y": self._clean_value(y_cols[0]) if y_cols else None,
-            "ys": self._clean_value(y_cols),
-            "y_list": y_cols,
-            "z": self._clean_value(self._get_cfg(config, "basic.z_column")),
-            "hue": self._clean_value(hue) if hue and hue != "None" else "None",
+            "x"      : x_col,
+            "y"      : self._clean_value(y_cols[0]) if y_cols else None,
+            "ys"     : self._clean_value(y_cols),
+            "y_list" : y_cols,
+            "z"      : self._clean_value(self._get_cfg(config, "basic.z_column")),
+            "hue"    : self._clean_value(hue) if hue and hue != "None" else "None",
             "palette": self._clean_value(palette),
-            "alpha": alpha,
-            "flip": flip,
-            "config": config
+            "alpha"  : alpha,
+            "flip"   : flip,
+            "config" : config
         }
-        
-        if plot_type == "Line": lines.extend(self._generate_line_plot(ctx))
-        elif plot_type == "Scatter": lines.extend(self._generate_scatter_plot(ctx))
-        elif plot_type == "Bar": lines.extend(self._generate_bar_plot(ctx))
-        elif plot_type == "Histogram": lines.extend(self._generate_histogram(ctx))
-        elif plot_type == "Box": lines.extend(self._generate_box_plot(ctx))
-        elif plot_type == "Violin": lines.extend(self._generate_violin_plot(ctx))
-        elif plot_type == "Area": lines.extend(self._generate_area_plot(ctx))
-        elif plot_type == "Pie": lines.extend(self._generate_pie_chart(ctx))
-        elif plot_type == "Heatmap": lines.extend(self._generate_heatmap(ctx))
-        elif plot_type == "KDE": lines.extend(self._generate_kde_plot(ctx))
-        elif plot_type in ["Hexbin", "2D Density", "2D Histogram"]: lines.extend(self._generate_2d_distribution(ctx, plot_type))
-        elif plot_type in ["Stem", "Stairs", "Eventplot", "ECDF", "Stackplot"]: lines.extend(self._generate_specialty_plot(ctx, plot_type))
-        elif plot_type in ["Image Show (imshow)", "pcolormesh", "Contour", "Contourf"]: lines.extend(self._generate_gridded_plot(ctx, plot_type))
-        elif plot_type in ["Barbs", "Quiver", "Streamplot"]: lines.extend(self._generate_vector_plot(ctx, plot_type))
-        elif plot_type in ["Tricontour", "Tricontourf", "Tripcolor", "Triplot"]: lines.extend(self._generate_tri_plot(ctx, plot_type))
-        elif plot_type == "GeoSpatial": lines.extend(self._generate_geospatial_plot(ctx))
-        elif plot_type == "3D Scatter": lines.extend(self._generate_3d_scatter(ctx))
-        elif plot_type == "3D Line": lines.extend(self._generate_3d_line(ctx))
-        elif plot_type == "3D Surface": lines.extend(self._generate_3d_surface(ctx))
+
+        if plot_type == "Line":
+            lines.extend(self._generate_line_plot(ctx))
+        elif plot_type == "Scatter":
+            lines.extend(self._generate_scatter_plot(ctx))
+        elif plot_type == "Bar":
+            lines.extend(self._generate_bar_plot(ctx))
+        elif plot_type == "Histogram":
+            lines.extend(self._generate_histogram(ctx))
+        elif plot_type == "Box":
+            lines.extend(self._generate_box_plot(ctx))
+        elif plot_type == "Violin":
+            lines.extend(self._generate_violin_plot(ctx))
+        elif plot_type == "Area":
+            lines.extend(self._generate_area_plot(ctx))
+        elif plot_type == "Pie":
+            lines.extend(self._generate_pie_chart(ctx))
+        elif plot_type == "Heatmap":
+            lines.extend(self._generate_heatmap(ctx))
+        elif plot_type == "KDE":
+            lines.extend(self._generate_kde_plot(ctx))
+        elif plot_type in ["Hexbin", "2D Density", "2D Histogram"]:
+            lines.extend(self._generate_2d_distribution(ctx, plot_type))
+        elif plot_type in ["Stem", "Stairs", "Eventplot", "ECDF", "Stackplot"]:
+            lines.extend(self._generate_specialty_plot(ctx, plot_type))
+        elif plot_type in ["Image Show (imshow)", "pcolormesh", "Contour", "Contourf"]:
+            lines.extend(self._generate_gridded_plot(ctx, plot_type))
+        elif plot_type in ["Barbs", "Quiver", "Streamplot"]:
+            lines.extend(self._generate_vector_plot(ctx, plot_type))
+        elif plot_type in ["Tricontour", "Tricontourf", "Tripcolor", "Triplot"]:
+            lines.extend(self._generate_tri_plot(ctx, plot_type))
+        elif plot_type == "GeoSpatial":
+            lines.extend(self._generate_geospatial_plot(ctx))
+        elif plot_type == "3D Scatter":
+            lines.extend(self._generate_3d_scatter(ctx))
+        elif plot_type == "3D Line":
+            lines.extend(self._generate_3d_line(ctx))
+        elif plot_type == "3D Surface":
+            lines.extend(self._generate_3d_surface(ctx))
         else:
             lines.append(f"    sns.scatterplot(data=df, x={ctx['x']}, y={ctx['y']}, alpha={alpha})")
-        
+
         return lines
-    
+
     def _generate_line_plot(self, ctx: Dict) -> List[str]:
         lines = []
         g_line = self._get_cfg(ctx["config"], "advanced.global_line", {})
@@ -637,22 +684,25 @@ class CodeExporter:
                 plot_cmd = f"ax.plot(df[col], df[{ctx['x']}], label=col, {kwargs_str})"
             lines.append(f"        {plot_cmd}")
         return lines
-    
+
     def _generate_scatter_plot(self, ctx: Dict) -> List[str]:
         lines = []
         g_marker = self._get_cfg(ctx['config'], "advanced.global_marker", {})
         size = g_marker.get('size', 6)
-        
+
         kw_base = [f"s={size}**2", f"alpha={ctx['alpha']}"]
-        
+
         marker = self._clean_value(g_marker.get('shape', 'o'))
-        if marker != "'None'": kw_base.append(f"marker={marker}")
-        
+        if marker != "'None'":
+            kw_base.append(f"marker={marker}")
+
         edge = self._clean_value(g_marker.get('edge_color'))
-        if edge != "'Auto'": kw_base.append(f"edgecolors={edge}")
-        
+        if edge != "'Auto'":
+            kw_base.append(f"edgecolors={edge}")
+
         c = self._clean_value(g_marker.get('color'))
-        if c != "'Auto'": kw_base.append(f"c={c}")
+        if c != "'Auto'":
+            kw_base.append(f"c={c}")
 
         if ctx['hue'] != "None":
             x_var, y_var = (ctx['x'], ctx['y']) if not ctx['flip'] else (ctx['y'], ctx['x'])
@@ -661,31 +711,32 @@ class CodeExporter:
                 f"hue={ctx['hue']}, palette={ctx['palette']}",
                 f"s={size}**2, alpha={ctx['alpha']}, ax=ax"
             ]
-            if marker != "'None'": kw.append(f"marker={marker}")
-            
+            if marker != "'None'":
+                kw.append(f"marker={marker}")
+
             lines.append(f"    sns.scatterplot({', '.join(kw)})")
         else:
             lines.append(f"    for col in {ctx['ys']}:")
-            
+
             x_var, y_var = (f"df[{ctx['x']}]", "df[col]") if not ctx['flip'] else ("df[col]", f"df[{ctx['x']}]")
-            
+
             kw = kw_base.copy()
             kw.insert(0, f"x={x_var}, y={y_var}")
             kw.append("label=col")
-            
+
             lines.append(f"        ax.scatter({', '.join(kw)})")
 
         return lines
-    
+
     def _generate_bar_plot(self, ctx: Dict) -> List[str]:
         lines = []
         g_bar = self._get_cfg(ctx['config'], "advanced.global_bar", {})
         width = g_bar.get('width', 0.8)
-        
+
         if ctx['hue'] != "None" and len(ctx['y_list']) == 1:
             orient = "'h'" if ctx['flip'] else "'v'"
             x_var, y_var = (ctx['x'], ctx['y']) if not ctx['flip'] else (ctx['y'], ctx['x'])
-            
+
             lines.extend([
                 f"    sns.barplot(data=df, x={x_var}, y={y_var}, hue={ctx['hue']},",
                 f"                orient={orient}, palette={ctx['palette']}, alpha={ctx['alpha']}, ax=ax)"
@@ -699,7 +750,7 @@ class CodeExporter:
                 f"        offset = (i - {len(ctx['y_list'])}/2) * bar_width + bar_width/2",
                 f"        vals = [df[df[{ctx['x']}]==l][col].values[0] if not df[df[{ctx['x']}]==l].empty else 0 for l in x_labels]"
             ])
-            
+
             if ctx['flip']:
                 lines.extend([
                     f"        ax.barh(x_pos + offset, vals, height=bar_width, label=col, alpha={ctx['alpha']})",
@@ -713,18 +764,18 @@ class CodeExporter:
                     "    ax.set_xticklabels(x_labels)"
                 ])
         return lines
-    
+
     def _generate_histogram(self, ctx: Dict) -> List[str]:
         lines = []
         hist_cfg = self._get_cfg(ctx['config'], "advanced.histogram", {})
         bins = hist_cfg.get('bins', 30)
         density = "True" if hist_cfg.get('show_normal') or hist_cfg.get('show_kde') else "False"
-        
+
         lines.extend([
             f"    data = df[{ctx['y']}].dropna()",
             f"    _, bins, _ = ax.hist(data, bins={bins}, density={density}, alpha={ctx['alpha']}, label='Histogram')"
         ])
-        
+
         if hist_cfg.get('show_normal'):
             lines.extend([
                 "    # Overlay Normal Distribution",
@@ -732,7 +783,7 @@ class CodeExporter:
                 "    y_norm = norm.pdf(np.linspace(bins[0], bins[-1], 100), mu, sigma)",
                 "    ax.plot(np.linspace(bins[0], bins[-1], 100), y_norm, 'r-', lw=2, label='Normal Dist')"
             ])
-            
+
         if hist_cfg.get('show_kde'):
             lines.extend([
                 "    # Overlay KDE",
@@ -740,9 +791,9 @@ class CodeExporter:
                 "    x_kde = np.linspace(bins[0], bins[-1], 100)",
                 "    ax.plot(x_kde, kde(x_kde), 'g--', lw=2, label='KDE')"
             ])
-            
+
         return lines
-    
+
     def _generate_box_plot(self, ctx: Dict) -> List[str]:
         vert = str(not ctx['flip'])
         return [f"    df.boxplot(column={ctx['ys']}, ax=ax, vert={vert})"]
@@ -802,7 +853,7 @@ class CodeExporter:
             "    except Exception as e: print(f'Pie chart error: {e}')"
         ])
         return lines
-    
+
     def _generate_heatmap(self, ctx: Dict) -> List[str]:
         return [
             "    # Heatmap of correlations",
@@ -821,12 +872,12 @@ class CodeExporter:
         elif plot_type == "2D Density":
             lines.append(f"    sns.kdeplot(data=df, x={ctx['x']}, y={ctx['y']}, fill=True, cmap={ctx['palette']}, ax=ax)")
         elif plot_type == "2D Histogram":
-             lines.extend([
-                 f"    h = ax.hist2d(df[{ctx['x']}], df[{ctx['y']}], cmap={ctx['palette']})",
-                 "    fig.colorbar(h[3], ax=ax)"
-             ])
+            lines.extend([
+                f"    h = ax.hist2d(df[{ctx['x']}], df[{ctx['y']}], cmap={ctx['palette']})",
+                "    fig.colorbar(h[3], ax=ax)"
+            ])
         return lines
-    
+
     def _generate_specialty_plot(self, ctx: Dict, plot_type: str) -> List[str]:
         lines = []
         if plot_type == "Stem":
@@ -834,34 +885,35 @@ class CodeExporter:
         elif plot_type == "Stairs":
             lines.append(f"    ax.stairs(df[{ctx['y']}], edges=np.arange(len(df)+1)) # Approximation")
         elif plot_type == "Eventplot":
-             lines.extend([
-                 "    # Eventplot expects list of lists",
-                 f"    data = [df[c].dropna().values for c in {ctx['ys']}]",
-                 f"    ax.eventplot(data, alpha={ctx['alpha']})"
-             ])
+            lines.extend([
+                "    # Eventplot expects list of lists",
+                f"    data = [df[c].dropna().values for c in {ctx['ys']}]",
+                f"    ax.eventplot(data, alpha={ctx['alpha']})"
+            ])
         elif plot_type == "ECDF":
-             lines.append(f"    ax.ecdf(df[{ctx['y']}])")
+            lines.append(f"    ax.ecdf(df[{ctx['y']}])")
         elif plot_type == "Stackplot":
-             lines.extend([
-                 "    # Ensure sorted X",
-                 f"    dfs = df.sort_values(by={ctx['x']})",
-                 f"    ax.stackplot(dfs[{ctx['x']}], dfs[{ctx['ys']}].T, labels={ctx['ys']}, alpha={ctx['alpha']})",
-                 "    ax.legend(loc='upper left')"
-             ])
+            lines.extend([
+                "    # Ensure sorted X",
+                f"    dfs = df.sort_values(by={ctx['x']})",
+                f"    ax.stackplot(dfs[{ctx['x']}], dfs[{ctx['ys']}].T, labels={ctx['ys']}, alpha={ctx['alpha']})",
+                "    ax.legend(loc='upper left')"
+            ])
         return lines
-    
+
     def _generate_gridded_plot(self, ctx: Dict, plot_type: str) -> List[str]:
         lines = []
         z = self._clean_value(ctx['y_list'][1] if len(ctx['y_list']) > 1 else None)
-        if z == "None" or z == "'None'": return ["    print('Error: Z-axis column missing for gridded plot')"]
-        
+        if z == "None" or z == "'None'":
+            return ["    print('Error: Z-axis column missing for gridded plot')"]
+
         lines.extend([
             "    # Prepare Gridded Data",
             f"    piv = df.pivot_table(index={ctx['y']}, columns={ctx['x']}, values={z}, aggfunc='mean')",
             "    X, Y = np.meshgrid(piv.columns, piv.index)",
             "    Z = piv.values"
         ])
-        
+
         if plot_type == "Image Show (imshow)":
             lines.extend([
                 f"    im = ax.imshow(Z, origin='lower', aspect='auto', cmap={ctx['palette']})",
@@ -879,30 +931,31 @@ class CodeExporter:
                 f"    pcm = ax.pcolormesh(X, Y, Z, cmap={ctx['palette']})",
                 "    fig.colorbar(pcm, ax=ax)"
             ])
-            
+
         return lines
-    
+
     def _generate_vector_plot(self, ctx: Dict, plot_type: str) -> List[str]:
         lines = []
-        if len(ctx['y_list']) < 3: return ["    print('Error: Need U and V columns for vector plot')"]
+        if len(ctx['y_list']) < 3:
+            return ["    print('Error: Need U and V columns for vector plot')"]
         u, v = self._clean_value(ctx['y_list'][1]), self._clean_value(ctx['y_list'][2])
-        
+
         if plot_type == "Quiver":
             lines.append(f"    ax.quiver(df[{ctx['x']}], df[{ctx['y']}], df[{u}], df[{v}])")
         elif plot_type == "Barbs":
             lines.append(f"    ax.barbs(df[{ctx['x']}], df[{ctx['y']}], df[{u}], df[{v}])")
         elif plot_type == "Streamplot":
-             lines.extend([
-                 "    # Streamplot requires grid",
-                 "    # (Assuming simple grid logic similar to contour for export brevity)",
-                 "    print('Note: Streamplot export assumes data is griddable')"
-             ])
+            lines.extend([
+                "    # Streamplot requires grid",
+                "    # (Assuming simple grid logic similar to contour for export brevity)",
+                "    print('Note: Streamplot export assumes data is griddable')"
+            ])
         return lines
-    
+
     def _generate_tri_plot(self, ctx: Dict, plot_type: str) -> List[str]:
         lines = []
         z = self._clean_value(ctx['y_list'][1] if len(ctx['y_list']) > 1 else None)
-        
+
         if plot_type == "Triplot":
             lines.append(f"    ax.triplot(df[{ctx['x']}], df[{ctx['y']}])")
         elif z not in ["'None'", "None"]:
@@ -914,7 +967,7 @@ class CodeExporter:
                     "    fig.colorbar(tc, ax=ax)"
                 ])
         return lines
-    
+
     def _generate_geospatial_plot(self, ctx: Dict) -> List[str]:
         lines = [
             "    try:",
@@ -924,36 +977,37 @@ class CodeExporter:
             "        else:",
             "            gdf = gpd.GeoDataFrame(df, geometry='geometry')"
         ]
-        
+
         col = ctx['y'] if ctx['y'] != "None" else "None"
         scheme = self._clean_value(self._get_cfg(ctx['config'], "advanced.geospatial.scheme", "quantiles"))
-        
+
         if col != "None":
-             lines.append(f"            gdf.plot(column={col}, ax=ax, legend=True, scheme={scheme}, cmap={ctx['palette']})")
+            lines.append(f"            gdf.plot(column={col}, ax=ax, legend=True, scheme={scheme}, cmap={ctx['palette']})")
         else:
-             lines.append("            gdf.plot(ax=ax)")
-             
+            lines.append("            gdf.plot(ax=ax)")
+
         if self._get_cfg(ctx['config'], "advanced.geospatial.axis_off"):
             lines.append("            ax.set_axis_off()")
-            
+
         lines.extend([
             "    except ImportError:",
             "        print('Error: geopandas not installed')"
         ])
         return lines
-    
+
     def _generate_3d_scatter(self, ctx: Dict) -> List[str]:
         lines = []
-        if ctx['z'] in ["'None'", "None"]: 
+        if ctx['z'] in ["'None'", "None"]:
             return ["    print('Error: Need Z column for 3D Scatter')"]
-        
+
         g_marker = self._get_cfg(ctx['config'], "advanced.global_marker", {})
         size = g_marker.get('size', 6)
         kw_base = [f"s={size}**2", f"alpha={ctx['alpha']}"]
-        
+
         marker = self._clean_value(g_marker.get('shape', 'o'))
-        if marker != "'None'": kw_base.append(f"marker={marker}")
-        
+        if marker != "'None'":
+            kw_base.append(f"marker={marker}")
+
         if ctx['hue'] != "None":
             kw_base.append(f"cmap={ctx['palette']}")
             lines.extend([
@@ -969,16 +1023,16 @@ class CodeExporter:
 
     def _generate_3d_line(self, ctx: Dict) -> List[str]:
         lines = []
-        if ctx['z'] in ["'None'", "None"]: 
+        if ctx['z'] in ["'None'", "None"]:
             return ["    print('Error: Need Z column for 3D Line')"]
-            
+
         g_line = self._get_cfg(ctx["config"], "advanced.global_line", {})
         kw_base = [
             f"linestyle={self._clean_value(g_line.get('style', '-'))}",
             f"linewidth={g_line.get('width', 1.5)}",
             f"alpha={ctx['alpha']}"
         ]
-        
+
         if ctx['hue'] != "None":
             lines.extend([
                 f"    groups = df[{ctx['hue']}].dropna().unique()",
@@ -988,14 +1042,15 @@ class CodeExporter:
             ])
         else:
             lines.append(f"    mask = df[{ctx['x']}].notna() & df[{ctx['y']}].notna() & df[{ctx['z']}].notna()")
-            lines.append(f"    ax.plot3D(df.loc[mask, {ctx['x']}], df.loc[mask, {ctx['y']}], df.loc[mask, {ctx['z']}], label=f'{{ {ctx['y']} }} vs {{ {ctx['z']} }}', {', '.join(kw_base)})")
+            lines.append(
+                f"    ax.plot3D(df.loc[mask, {ctx['x']}], df.loc[mask, {ctx['y']}], df.loc[mask, {ctx['z']}], label=f'{{ {ctx['y']} }} vs {{ {ctx['z']} }}', {', '.join(kw_base)})")
         return lines
 
     def _generate_3d_surface(self, ctx: Dict) -> List[str]:
         lines = []
-        if ctx['z'] in ["'None'", "None"]: 
+        if ctx['z'] in ["'None'", "None"]:
             return ["    print('Error: Need Z column for 3D Surface')"]
-            
+
         lines.extend([
             "    # Prepare Gridded Data for Surface",
             "    try:",
@@ -1012,19 +1067,19 @@ class CodeExporter:
             "        print(f'Failed to grid data for 3D Surface: {e}')"
         ])
         return lines
-    
+
     def _generate_appearance(self, config: Dict[str, Any], x_col: str, y_cols: List[str]) -> List[str]:
         """Generate the code used for axis labels, titles, spines etc"""
         lines = ["\n    # --- 4. Appearance & Labels ---"]
-        
+
         font_family = self._clean_value(self._get_cfg(config, 'appearance.font_family', 'Arial'))
-        
+
         labels = {
-            "title": (self._get_cfg(config, "appearance.title.text", ""), self._get_cfg(config, "appearance.title.enabled", True)),
+            "title" : (self._get_cfg(config, "appearance.title.text", ""), self._get_cfg(config, "appearance.title.enabled", True)),
             "xlabel": (self._get_cfg(config, "appearance.xlabel.text", x_col), self._get_cfg(config, "appearance.xlabel.enabled", True)),
             "ylabel": (self._get_cfg(config, "appearance.ylabel.text", y_cols[0] if y_cols else "Value"), self._get_cfg(config, "appearance.ylabel.enabled", True))
         }
-        
+
         for kind, (text, enabled) in labels.items():
             if enabled:
                 text_clean = self._clean_value(text)
@@ -1033,7 +1088,7 @@ class CodeExporter:
                 lines.append(f"    ax.set_{kind}({text_clean}, fontsize={size}, fontweight={weight})")
             else:
                 lines.append(f"    ax.set_{kind}('')")
-                
+
         lines.append("")
         for spine in ['top', 'bottom', 'left', 'right']:
             visible = self._get_cfg(config, f"appearance.spines.{spine}.visible", True)
@@ -1042,48 +1097,53 @@ class CodeExporter:
             else:
                 color = self._clean_value(self._get_cfg(config, f"appearance.spines.{spine}.color", 'black'))
                 width = self._get_cfg(config, f"appearance.spines.{spine}.width", 1.0)
-                if color != "'black'": lines.append(f"    ax.spines['{spine}'].set_color({color})")
-                if width != 1.0: lines.append(f"    ax.spines['{spine}'].set_linewidth({width})")
+                if color != "'black'":
+                    lines.append(f"    ax.spines['{spine}'].set_color({color})")
+                if width != 1.0:
+                    lines.append(f"    ax.spines['{spine}'].set_linewidth({width})")
 
         return lines
-    
+
     def _generate_axes_config(self, config: Dict[str, Any]) -> List[str]:
         """Generate scales, limits, and grids."""
         lines = ["\n    # --- 5. Axes & Grid ---"]
-        
+
         lines.append(f"    ax.set_xscale({self._clean_value(self._get_cfg(config, 'axes.x_axis.scale', 'linear'))})")
         lines.append(f"    ax.set_yscale({self._clean_value(self._get_cfg(config, 'axes.y_axis.scale', 'linear'))})")
-        
+
         if not self._get_cfg(config, "axes.x_axis.auto_limits", True):
-             lines.append(f"    ax.set_xlim({self._get_cfg(config, 'axes.x_axis.min')}, {self._get_cfg(config, 'axes.x_axis.max')})")
+            lines.append(f"    ax.set_xlim({self._get_cfg(config, 'axes.x_axis.min')}, {self._get_cfg(config, 'axes.x_axis.max')})")
         if not self._get_cfg(config, "axes.y_axis.auto_limits", True):
-             lines.append(f"    ax.set_ylim({self._get_cfg(config, 'axes.y_axis.min')}, {self._get_cfg(config, 'axes.y_axis.max')})")
-             
-        if self._get_cfg(config, "axes.x_axis.invert"): lines.append("    ax.invert_xaxis()")
-        if self._get_cfg(config, "axes.y_axis.invert"): lines.append("    ax.invert_yaxis()")
+            lines.append(f"    ax.set_ylim({self._get_cfg(config, 'axes.y_axis.min')}, {self._get_cfg(config, 'axes.y_axis.max')})")
+
+        if self._get_cfg(config, "axes.x_axis.invert"):
+            lines.append("    ax.invert_xaxis()")
+        if self._get_cfg(config, "axes.y_axis.invert"):
+            lines.append("    ax.invert_yaxis()")
 
         plot_type = self._get_cfg(config, "plot_type")
         is_3d = plot_type in ["3D Scatter", "3D Line", "3D Surface"]
 
         if is_3d:
             if not self._get_cfg(config, "axes.z_axis.auto_limits", True):
-                 lines.append(f"    ax.set_zlim({self._get_cfg(config, 'axes.z_axis.min')}, {self._get_cfg(config, 'axes.z_axis.max')})")
-            if self._get_cfg(config, "axes.z_axis.invert"): lines.append("    ax.invert_zaxis()")
-            
+                lines.append(f"    ax.set_zlim({self._get_cfg(config, 'axes.z_axis.min')}, {self._get_cfg(config, 'axes.z_axis.max')})")
+            if self._get_cfg(config, "axes.z_axis.invert"):
+                lines.append("    ax.invert_zaxis()")
+
             elev = self._get_cfg(config, "appearance.viewing_angles.elevation")
             azim = self._get_cfg(config, "appearance.viewing_angles.azimuth")
             if elev is not None or azim is not None:
                 lines.append(f"    ax.view_init(elev={elev}, azim={azim})")
-                
+
             zlabel_text = self._clean_value(self._get_cfg(config, "basic.z_column", ""))
             if zlabel_text not in ["'None'", "None", "''"]:
-                 lines.append(f"    ax.set_zlabel({zlabel_text})")
+                lines.append(f"    ax.set_zlabel({zlabel_text})")
 
         if self._get_cfg(config, "grid.enabled"):
-             which = self._clean_value(self._get_cfg(config, "grid.global.which", "major"))
-             lines.append(f"    ax.grid(True, which={which}, alpha={self._get_cfg(config, 'grid.global.alpha', 0.5)})")
+            which = self._clean_value(self._get_cfg(config, "grid.global.which", "major"))
+            lines.append(f"    ax.grid(True, which={which}, alpha={self._get_cfg(config, 'grid.global.alpha', 0.5)})")
         else:
-             lines.append("    ax.grid(False)")
+            lines.append("    ax.grid(False)")
 
         return lines
 
@@ -1100,12 +1160,12 @@ class CodeExporter:
             ref_type = ref_line.get("type", "hline")
 
             kwargs = {
-                "color": self._clean_value(ref_line.get("color", "black")),
+                "color"    : self._clean_value(ref_line.get("color", "black")),
                 "linestyle": self._clean_value(ref_line.get("linestyle", "-")),
                 "linewidth": ref_line.get("linewidth", 1.5),
-                "alpha": ref_line.get("alpha", 1.0),
-                "zorder": ref_line.get("zorder", 10),
-                "gid": f"'ref_line_{i}'"
+                "alpha"    : ref_line.get("alpha", 1.0),
+                "zorder"   : ref_line.get("zorder", 10),
+                "gid"      : f"'ref_line_{i}'"
             }
 
             label = ref_line.get("label")
@@ -1141,9 +1201,9 @@ class CodeExporter:
 
             kwargs = {
                 "facecolor": self._clean_value(ref_span.get("color", "blue")),
-                "alpha": ref_span.get("alpha", 0.3),
-                "zorder": ref_span.get("zorder", -1),
-                "gid"  : f"'ref_span_{i}'",
+                "alpha"    : ref_span.get("alpha", 0.3),
+                "zorder"   : ref_span.get("zorder", -1),
+                "gid"      : f"'ref_span_{i}'",
                 "edgecolor": "'none'"
             }
 
@@ -1180,7 +1240,7 @@ class CodeExporter:
             )
             loc = self._clean_value(placement.loc)
             title = self._clean_value(self._get_cfg(config, "legend.title", ""))
-            
+
             # Styling configuration
             fontsize = self._get_cfg(config, "legend.font_size", 10)
             title_fontsize = self._get_cfg(config, "legend.title_font_size", 12)
@@ -1193,12 +1253,12 @@ class CodeExporter:
             facecolor = self._clean_value(self._get_cfg(config, "legend.facecolor", "white"))
             edgecolor = self._clean_value(self._get_cfg(config, "legend.edgecolor", "black"))
             edgewidth = self._get_cfg(config, "legend.edge_width", 1.0)
-            
+
             lines.extend([
                 "    # Extract legend handles and labels",
                 "    handles, labels = ax.get_legend_handles_labels()"
             ])
-            
+
             if has_secondary_y:
                 lines.extend([
                     "    try:",
@@ -1208,7 +1268,7 @@ class CodeExporter:
                     "    except NameError:",
                     "        pass"
                 ])
-                
+
             if custom_labels_str:
                 custom_labels_list = [l.strip() for l in custom_labels_str.split(',')]
                 lines.extend([
@@ -1253,45 +1313,55 @@ class CodeExporter:
         lines = []
         if not self._get_cfg(config, "basic.secondary_y_enabled"):
             return lines
-        
+
         sec_y = self._clean_value(self._get_cfg(config, "basic.secondary_y_column"))
         if sec_y in ["'None'", "None"]:
             return lines
-        
+
         sec_type = self._get_cfg(config, "basic.secondary_plot_type", "Line")
         flip = self._get_cfg(config, "axes.flip_axes", False)
-        
+
         lines.append("\n    # --- Secondary Axis ---")
         if flip:
             lines.append("    ax2 = ax.twiny()")
         else:
             lines.append("    ax2 = ax.twinx()")
-        
+
         kwargs = f"label={sec_y}"
         x_data = f"df[{x_col}]"
         y_data = f"df[{sec_y}]"
-        
+
         if sec_type == "Line":
-            if flip: lines.append(f"    ax2.plot({y_data}, {x_data}, {kwargs}, linestyle='--')")
-            else:    lines.append(f"    ax2.plot({x_data}, {y_data}, {kwargs}, linestyle='--')")
-            
+            if flip:
+                lines.append(f"    ax2.plot({y_data}, {x_data}, {kwargs}, linestyle='--')")
+            else:
+                lines.append(f"    ax2.plot({x_data}, {y_data}, {kwargs}, linestyle='--')")
+
         elif sec_type == "Bar":
-            if flip: lines.append(f"    ax2.barh({x_data}, {y_data}, {kwargs}, alpha=0.5, height=0.4)")
-            else:    lines.append(f"    ax2.bar({x_data}, {y_data}, {kwargs}, alpha=0.5)")
-            
+            if flip:
+                lines.append(f"    ax2.barh({x_data}, {y_data}, {kwargs}, alpha=0.5, height=0.4)")
+            else:
+                lines.append(f"    ax2.bar({x_data}, {y_data}, {kwargs}, alpha=0.5)")
+
         elif sec_type == "Scatter":
-            if flip: lines.append(f"    ax2.scatter({y_data}, {x_data}, {kwargs}, marker='D')")
-            else:    lines.append(f"    ax2.scatter({x_data}, {y_data}, {kwargs}, marker='D')")
-            
+            if flip:
+                lines.append(f"    ax2.scatter({y_data}, {x_data}, {kwargs}, marker='D')")
+            else:
+                lines.append(f"    ax2.scatter({x_data}, {y_data}, {kwargs}, marker='D')")
+
         elif sec_type == "Area":
-            if flip: lines.append(f"    ax2.fill_betweenx({x_data}, 0, {y_data}, {kwargs}, alpha=0.3)")
-            else:    lines.append(f"    ax2.fill_between({x_data}, 0, {y_data}, {kwargs}, alpha=0.3)")
-        
-        if flip: lines.append(f"    ax2.set_xlabel({sec_y})")
-        else:    lines.append(f"    ax2.set_ylabel({sec_y})")
-        
+            if flip:
+                lines.append(f"    ax2.fill_betweenx({x_data}, 0, {y_data}, {kwargs}, alpha=0.3)")
+            else:
+                lines.append(f"    ax2.fill_between({x_data}, 0, {y_data}, {kwargs}, alpha=0.3)")
+
+        if flip:
+            lines.append(f"    ax2.set_xlabel({sec_y})")
+        else:
+            lines.append(f"    ax2.set_ylabel({sec_y})")
+
         return lines
-    
+
     def _generate_plot_code(self, df: pd.DataFrame, plot_config: Dict[str, Any]) -> str:
         """Generation of the main plotting code"""
 
@@ -1308,8 +1378,8 @@ class CodeExporter:
         palette = self._get_cfg(plot_config, "appearance.figure.palette", "deep")
 
         lines = [
-            "", 
-            "def create_plot(df):", 
+            "",
+            "def create_plot(df):",
             "    \"\"\"Create the visualization.\"\"\""
         ]
 
@@ -1323,7 +1393,7 @@ class CodeExporter:
             flip = self._get_cfg(plot_config, "axes.flip_axes", False)
             y_str = self._clean_value(y_cols_raw[0] if y_cols_raw else "None")
             lines.extend(self._generate_scatter_analysis(get_cfg_wrapper, x_col, y_str, flip))
-        
+
         lines.extend(self._generate_appearance(plot_config, self._get_cfg(plot_config, "basic.x_column"), y_cols_raw))
         lines.extend(self._generate_axes_config(plot_config))
         lines.extend(self._generate_legend(plot_config))
@@ -1337,7 +1407,7 @@ class CodeExporter:
             "        print(f'Warning: tight_layout failed: {tight_layout_error}')",
             "\n    return fig, ax"
         ])
-        
+
         return "\n".join(lines)
 
     def _generate_main(self, export_type: str) -> str:
@@ -1359,7 +1429,7 @@ class CodeExporter:
             "        df_processed.to_csv(output_data_file, index=False)",
             "        print(f'\\nProcessed data saved to {output_data_file}')",
         ]
-        
+
         if export_type == "Data + Plot":
             lines.extend([
                 "",
@@ -1388,14 +1458,14 @@ class CodeExporter:
         ])
         return "\n".join(lines)
 
-    def generate_full_script(self, 
-                            df: pd.DataFrame,
-                            data_filepath: str, 
-                            source_info: Dict[str, Any], 
-                            data_operations: List[Dict[str, Any]], 
-                            plot_config: Dict[str, Any],
-                            export_type: str = "Data + Plot"
-                            ) -> str:
+    def generate_full_script(self,
+                             df: pd.DataFrame,
+                             data_filepath: str,
+                             source_info: Dict[str, Any],
+                             data_operations: List[Dict[str, Any]],
+                             plot_config: Dict[str, Any],
+                             export_type: str = "Data + Plot"
+                             ) -> str:
         """
         The main method to create a standalone, executable Python script
 
@@ -1407,19 +1477,19 @@ class CodeExporter:
         :param export_type: Defines the scope of the export
         :return: A fully formatted, executable Python script as a string.
         """
-    
+
         self._add_imports(plot_config)
-        
+
         header = self._generate_header()
         loader_func = self._generate_data_loader(data_filepath, source_info)
         processor_func = self._generate_data_ops(data_operations)
-        
+
         plot_func = ""
         if export_type == "Data + Plot":
             plot_func = self._generate_plot_code(df, plot_config)
-            
+
         main_block = self._generate_main(export_type)
-        
+
         full_script = "\n\n".join(filter(None, [
             header,
             loader_func,
@@ -1427,7 +1497,7 @@ class CodeExporter:
             plot_func,
             main_block
         ]))
-        
+
         return full_script
 
     def get_plot_script_only(self, df: pd.DataFrame, plot_config: Dict[str, Any]) -> str:
@@ -1441,9 +1511,9 @@ class CodeExporter:
         :param plot_config: Configuration dictionary with the visual appearance of the plot
         :return: Python code string containing the plot creation logic
         """
-        
+
         self._add_imports(plot_config)
-        
+
         base_imports = [
             "import pandas as pd",
             "import numpy as np",

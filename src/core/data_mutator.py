@@ -226,9 +226,148 @@ class DataMutator:
             logger.error(f"Error updating cell: {e}", exc_info=True)
             raise
 
+    @staticmethod
+    def is_text_or_categorical_dtype(dtype: Union[np.dtype, pd.api.extensions.ExtensionDtype]) -> bool:
+        """
+        Determine whether a pandas dtype is text or categorical
+
+        :param dtype: Column data type to interpret
+        :return: True when categorical, string or object. This excludes bools, numeric, and datetime objects
+        """
+        if (
+                pd.api.types.is_bool_dtype(dtype)
+                or pd.api.types.is_numeric_dtype(dtype)
+                or pd.api.types.is_datetime64_any_dtype(dtype)
+        ):
+            return False
+
+        return (
+                isinstance(dtype, pd.CategoricalDtype)
+                or pd.api.types.is_string_dtype(dtype)
+                or pd.api.types.is_object_dtype(dtype)
+        )
+
+    def _apply_advanced_filter(
+            self,
+            df: pd.DataFrame,
+            advanced_filters: List[Dict[str, Union[str, int, float, bool, None]]]
+    ) -> pd.DataFrame:
+        """Evaluates a multi conditional filter against a dataframe"""
+        query_parts: List[str] = []
+        query_params: Dict[str, Union[str, int, float, bool, None]] = {}
+        for i, item in enumerate(advanced_filters):
+            logic = str(item.get("operator", ""))
+            col = str(item["column"])
+            cond = str(item["condition"])
+            val = item["value"]
+
+            if col not in df.columns:
+                raise KeyError(f"Column '{col}' does not exist in dataframe")
+
+            if cond == "Is Null":
+                clause = f"`{col}`.isna()"
+            elif cond == "Is Not Null":
+                clause = f"`{col}`.notna()"
+            else:
+                param_key = f"val_{i}"
+                query_params[param_key] = val
+                if cond == "contains":
+                    clause = (
+                        f"`{col}`.astype(str).str.contains"
+                        f"(@query_params['{param_key}'], na=False)"
+                    )
+                else:
+                    clause = f"`{col}` {cond} @query_params['{param_key}']"
+
+            if logic:
+                query_parts.append(f" {logic.lower()} ")
+            query_parts.append(clause)
+
+        full_query = "".join(query_parts)
+        if full_query:
+            return df.query(full_query, engine="python")
+        return df
+
+    def _apply_single_filter_condition(
+            self,
+            df: pd.DataFrame,
+            column: str,
+            condition: str,
+            value: Union[str, int, float, bool, List[Union[str, int, float, bool]], None],
+            case_sensitive: bool = True
+    ) -> pd.DataFrame:
+        """Apply a single filter condition to a dataframe column"""
+        series = df[column]
+        col_dtype = series.dtype
+        is_text_col = self.is_text_or_categorical_dtype(col_dtype)
+
+        if condition != "in" or not isinstance(value, (list, tuple, set)):
+            try:
+                if pd.api.types.is_integer_dtype(col_dtype):
+                    value = int(value)
+                elif pd.api.types.is_float_dtype(col_dtype):
+                    value = float(value)
+                elif is_text_col:
+                    value = str(value)
+            except (ValueError, TypeError):
+                pass
+
+        if condition == "contains":
+            mask = series.notna() & series.astype(str).str.contains(
+                str(value), case=case_sensitive, na=False, regex=False
+            )
+            return df[mask]
+
+        use_casefold = (not case_sensitive) and is_text_col
+        if condition == "in":
+            values = value if isinstance(value, (list, tuple, set)) else [value]
+            if use_casefold:
+                folded_targets = {str(item).casefold() for item in values}
+                mask = series.notna() & series.astype(str).str.casefold().isin(folded_targets)
+                return df[mask]
+            return df[series.isin(values)]
+
+        if use_casefold:
+            folded_series = series.astype(str).str.casefold()
+            folded_target = str(value).casefold()
+            if condition == "==":
+                return df[series.notna() & (folded_series == folded_target)]
+            if condition == "!=":
+                return df[series.isna() | (folded_series != folded_target)]
+            if condition == ">":
+                return df[series.notna() & (folded_series > folded_target)]
+            if condition == "<":
+                return df[series.notna() & (folded_series < folded_target)]
+            if condition == ">=":
+                return df[series.notna() & (folded_series >= folded_target)]
+            if condition == "<=":
+                return df[series.notna() & (folded_series <= folded_target)]
+            raise ValueError(f"Unknown filter condition: {condition}")
+
+        if condition == ">":
+            return df[series > value]
+        if condition == "<":
+            return df[series < value]
+        if condition == "==":
+            return df[series == value]
+        if condition == "!=":
+            return df[series != value]
+        if condition == ">=":
+            return df[series >= value]
+        if condition == "<=":
+            return df[series <= value]
+        raise ValueError(f"Unknown filter condition: {condition}")
+
     @require_dataframe
-    def filter_data(self, df: pd.DataFrame, column: str = None, condition: str = None, value: Any = None,
-                    advanced_filters: List[Dict] = None) -> pd.DataFrame:
+    def filter_data(
+            self,
+            df: pd.DataFrame,
+            column: Optional[str] = None,
+            condition: Optional[str] = None,
+            value: Union[str, int, float, bool, List[Union[str, int, float, bool]], None] = None,
+            advanced_filters: Optional[List[Dict[str, Union[str, int, float, bool, None]]]] = None,
+            case_sensitive: bool = True
+    ) -> pd.DataFrame:
         """
         Filter data based on a single condition or multiple filters\n
         :param df: The DataFrame to filter
@@ -243,83 +382,19 @@ class DataMutator:
 
         try:
             if advanced_filters:
-                query_parts: List[str] = []
-                query_params: Dict[str, Any] = {}
-                for i, item in enumerate(advanced_filters):
-                    logic = item.get("operator", "")
-                    col = item["column"]
-                    cond = item["condition"]
-                    val = item["value"]
-
-                    if col not in df.columns:
-                        raise KeyError(f"Column '{col}' not found in DataFrame")
-
-                    if cond == "Is Null":
-                        clause = f"`{col}`.isna()"
-                    elif cond == "Is Not Null":
-                        clause = f"`{col}`.notna()"
-                    else:
-                        param_key = f"val_{i}"
-                        query_params[param_key] = val
-                        if cond == "contains":
-                            clause = (
-                                f"`{col}`.astype(str).str.contains"
-                                f"(@query_params['{param_key}'], na=False)"
-                            )
-                        else:
-                            clause = f"`{col}` {cond} @query_params['{param_key}']"
-
-                    if logic:
-                        query_parts.append(f" {logic.lower()} ")
-                    query_parts.append(clause)
-
-                full_query = "".join(query_parts)
-                if full_query:
-                    df = df.query(full_query, engine="python")
-                return df
+                return self._apply_advanced_filter(df, advanced_filters)
 
             if not column and not condition:
                 return df
 
             if column not in df.columns:
-                raise KeyError(f"Column '{column}' not found in DataFrame")
+                raise KeyError(f"Column '{column}' not found in dataframe")
 
-            col_dtype = df[column].dtype
-            try:
-                if pd.api.types.is_integer_dtype(col_dtype):
-                    value = int(value)
-                elif pd.api.types.is_float_dtype(col_dtype):
-                    value = float(value)
-                elif pd.api.types.is_object_dtype(col_dtype):
-                    value = str(value)
-            except (ValueError, TypeError):
-                pass
-
-            if condition == ">":
-                df = df[df[column] > value]
-            elif condition == "<":
-                df = df[df[column] < value]
-            elif condition == "==":
-                df = df[df[column] == value]
-            elif condition == "!=":
-                df = df[df[column] != value]
-            elif condition == ">=":
-                df = df[df[column] >= value]
-            elif condition == "<=":
-                df = df[df[column] <= value]
-            elif condition == "contains":
-                df = df[df[column].astype(str).str.contains(str(value), na=False)]
-            elif condition == "in":
-                if not isinstance(value, (list, tuple, set)):
-                    value = [value]
-                df = df[df[column].isin(value)]
-            else:
-                raise ValueError(f"Unknown filter condition: {condition}")
-
-            return df
-
-        except (ValueError, KeyError, TypeError) as e:
-            logger.error(f"Error filtering data: {e}", exc_info=True)
+            return self._apply_single_filter_condition(
+                df, column, str(condition), value, case_sensitive=case_sensitive
+            )
+        except (ValueError, TypeError, KeyError) as err:
+            logger.error(f"Error filtering data: {err}", exc_info=True)
             raise
 
     @require_dataframe

@@ -326,6 +326,7 @@ class DataHandler:
                 column=kwargs.get("column"),
                 condition=kwargs.get("condition"),
                 value=kwargs.get("value"),
+                case_sensitive=bool(kwargs.get("case_sensitive", True))
             )
         elif op_type == "filter_multiple":
             self.filter_data(advanced_filters=kwargs.get("filters"))
@@ -521,8 +522,14 @@ class DataHandler:
             operation_params={"type": "reset_index", "drop": drop}
         )
 
-    def filter_data(self, column: str = None, condition: str = None, value: Any = None,
-                    advanced_filters: List[Dict] = None) -> pd.DataFrame:
+    def filter_data(
+            self,
+            column: Optional[str] = None,
+            condition: Optional[str] = None,
+            value: Union[str, int, float, bool, List[Union[str, int, float, bool]], None] = None,
+            advanced_filters: Optional[List[Dict[str, Union[str, int, float, bool, None]]]] = None,
+            case_sensitive: bool = True,
+    ) -> pd.DataFrame:
         if self.df is None:
             raise ValueError("No data loaded")
         old_df = self.df.copy(deep=False)
@@ -532,17 +539,35 @@ class DataHandler:
             condition=condition,
             value=value,
             advanced_filters=advanced_filters,
+            case_sensitive=case_sensitive
         )
         if advanced_filters:
             log_entry = {"type": "filter_multiple", "filters": advanced_filters}
             op_type = OperationType.FILTER
             op_params = {"type": "filter_multiple", "filters": advanced_filters}
         else:
-            log_entry = {"type": "filter", "column": column, "condition": condition, "value": value}
+            log_entry = {
+                "type"          : "filter",
+                "column"        : column,
+                "condition"     : condition,
+                "value"         : value,
+                "case_sensitive": case_sensitive,
+            }
             op_type = OperationType.FILTER
-            op_params = {"type": "filter", "column": column, "condition": condition, "value": value}
-        return self._apply_changes(changed_df, log_entry, old_df=old_df, operation_type=op_type,
-                                   operation_params=op_params)
+            op_params = {
+                "type"          : "filter",
+                "column"        : column,
+                "condition"     : condition,
+                "value"         : value,
+                "case_sensitive": case_sensitive,
+            }
+        return self._apply_changes(
+            changed_df,
+            log_entry,
+            old_df=old_df,
+            operation_type=op_type,
+            operation_params=op_params,
+        )
 
     def apply_filter(self, filter_config: Dict[str, Any]) -> pd.DataFrame:
         if not isinstance(filter_config, dict):

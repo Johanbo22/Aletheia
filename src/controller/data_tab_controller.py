@@ -125,6 +125,10 @@ class DataTabController:
         """Updates the filter preview label as the parameters are given"""
         self.filter_controller.update_filter_preview_live()
 
+    def on_filter_column_changed(self, column_name: str) -> None:
+        """Refreshes the quick filter column suggestions and hints when the selected column has changed"""
+        self.filter_controller.update_column_context(column_name)
+
     def clear_filters(self):
         """Clear filters by resetting the data to original state"""
         self.filter_controller.clear_filters()

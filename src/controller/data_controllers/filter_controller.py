@@ -1,10 +1,17 @@
+from typing import Optional, Union
+
+import pandas as pd
 from PyQt6.QtCore import QTimer
 
 from src.controller.data_controllers.base_data_controller import BaseDataController
+from src.core.data_mutator import DataMutator
 from src.core.global_signals import global_signals
-from src.ui.dialogs import FilterAdvancedDialog
+from src.ui.components.data_tabs.filtering_tab import QuickFilterParameters
 from src.ui.status_bar import LogLevel
 from src.ui.widgets.ToastNotification import ToastLevel
+
+PREVIEW_DEBOUNCE_MS: int = 300
+MAX_VALUE_SUGGESTIONS: int = 500
 
 class FilterController(BaseDataController):
     """
@@ -18,9 +25,71 @@ class FilterController(BaseDataController):
         super().__init__(data_handler, status_bar, view, subset_manager)
         self._preview_timer = QTimer(self.view)
         self._preview_timer.setSingleShot(True)
-        timer_interval: int = 300
-        self._preview_timer.setInterval(timer_interval)
+        self._preview_timer.setInterval(PREVIEW_DEBOUNCE_MS)
         self._preview_timer.timeout.connect(self._execute_filter_preview)
+
+    @staticmethod
+    def _extract_unique_suggestions(series: pd.Series) -> list[str]:
+        """Extract sorted unique string values from a text or categorical Series"""
+        non_null = series.dropna()
+        if non_null.empty:
+            return []
+
+        unique_values = non_null.unique()
+        if len(unique_values) > MAX_VALUE_SUGGESTIONS:
+            top_values = non_null.value_counts().head(MAX_VALUE_SUGGESTIONS).index.tolist()
+            candidates = [str(item) for item in top_values]
+        else:
+            candidates = [str(item) for item in unique_values]
+
+        return sorted(set(candidates), key=lambda item: (item.casefold(), item))
+
+    @staticmethod
+    def _parse_filter_value(
+            df: pd.DataFrame,
+            column: str,
+            raw_value: str
+    ) -> Union[str, int, float]:
+        """Convert the value input to a numeric type when the target column is numeric"""
+        if column not in df.columns or DataMutator.is_text_or_categorical_dtype(df[column].dtype):
+            return raw_value
+
+        try:
+            if "." in raw_value:
+                return float(raw_value)
+            return int(raw_value)
+        except ValueError:
+            return raw_value
+
+    def update_column_context(self, column_name: Optional[str] = None) -> None:
+        """Refresh placeholder hints, automcplete suggestions and case sensitivity"""
+        filtering_tab = self.view.operations_panel.filtering_tab
+        target_column = column_name if column_name is not None else filtering_tab.filter_column.currentText()
+        df: Optional[pd.DataFrame] = self.data_handler.df
+
+        if df is None or not target_column or target_column not in df.columns:
+            filtering_tab.set_column_context("Enter evaluation value...", [], False)
+            return
+
+        series = df[target_column]
+        dtype = series.dtype
+        if pd.api.types.is_bool_dtype(dtype):
+            filtering_tab.set_column_context("Enter True or False...", [], False)
+            return
+        if pd.api.types.is_numeric_dtype(dtype):
+            filtering_tab.set_column_context("Enter numeric value...", [], False)
+            return
+        if pd.api.types.is_datetime64_any_dtype(dtype):
+            filtering_tab.set_column_context("Enter date...", [], False)
+            return
+
+        if DataMutator.is_text_or_categorical_dtype(dtype):
+            suggestions = self._extract_unique_suggestions(series)
+            placeholder = "Select or enter text value..." if suggestions else "Enter evaluation value..."
+            filtering_tab.set_column_context(placeholder, suggestions, True)
+            return
+
+        filtering_tab.set_column_context("Enter evaluation value...", [], False)
 
     def apply_filter(self) -> None:
         """Apply a quick single-condition filter to the data."""
@@ -29,48 +98,47 @@ class FilterController(BaseDataController):
             return
 
         try:
-            column, condition, value = self.view.operations_panel.get_filter_parameters()
+            params: QuickFilterParameters = self.view.operations_panel.get_filter_parameters()
 
-            if not column or not condition:
+            if not params.column or not params.condition:
                 global_signals.request_toast(
                     "Validation Error", "Please specify both a column and a condition",
                     ToastLevel.WARNING
                 )
                 return
 
-            if isinstance(value, str):
-                try:
-                    if "." in value:
-                        value = float(value)
-                    else:
-                        value = int(value)
-                except ValueError:
-                    pass
-
-            self.update_filter_preview_live()
+            parsed_value = self._parse_filter_value(self.data_handler.df, params.column, params.value)
             before = len(self.data_handler.df)
-            self.data_handler.filter_data(column, condition, value)
+            self.data_handler.filter_data(
+                params.column,
+                params.condition,
+                parsed_value,
+                case_sensitive=params.case_sensitive,
+            )
             after = len(self.data_handler.df)
             removed = before - after
 
             self.view.refresh_data_view()
+            self.view.operations_panel.filtering_tab.clear_filter_preview()
 
+            case_suffix = "" if params.case_sensitive else " (case-insensitive)"
             self.status_bar.log_action(
-                f"Filter: {column} {condition} '{value}' -> {removed:,} rows removed",
+                f"Filter: {params.column} {params.condition} '{parsed_value}'{case_suffix} -> {removed:,} rows removed",
                 details={
-                    "column"      : column,
-                    "condition"   : condition,
-                    "value"       : value,
-                    "rows_before" : before,
-                    "rows_after"  : after,
-                    "rows_removed": removed,
-                    "operation"   : "filter",
+                    "column"        : params.column,
+                    "condition"     : params.condition,
+                    "value"         : parsed_value,
+                    "case_sensitive": params.case_sensitive,
+                    "rows_before"   : before,
+                    "rows_after"    : after,
+                    "rows_removed"  : removed,
+                    "operation"     : "filter",
                 },
                 level=LogLevel.SUCCESS,
             )
 
             self.view.operations_panel.filtering_tab.set_filter_active_state(
-                True, f"Active: {column} {condition} '{value}'"
+                True, f"Active: {params.column} {params.condition} '{parsed_value}'{case_suffix}"
             )
         except (ValueError, TypeError, KeyError) as e:
             self.status_bar.log(f"Failed to execute 'Filter': {str(e)}", LogLevel.ERROR)
@@ -129,31 +197,36 @@ class FilterController(BaseDataController):
         if self.data_handler.df is None:
             return
 
+        filtering_tab = self.view.operations_panel.filtering_tab
         try:
-            column, condition, value = self.view.operations_panel.filtering_tab.get_filter_parameters()
+            params: QuickFilterParameters = filtering_tab.get_filter_parameters()
 
-            if not column or not condition:
-                self.view.operations_panel.filtering_tab.clear_filter_preview()
+            if not params.column or not params.condition or params.value == "":
+                filtering_tab.clear_filter_preview()
                 return
 
+            parsed_value = self._parse_filter_value(self.data_handler.df, params.column, params.value)
             total_count: int = len(self.data_handler.df)
             filtered_df = self.data_handler._mutator.filter_data(
                 self.data_handler.df.copy(deep=False),
-                column=column,
-                condition=condition,
-                value=value
+                column=params.column,
+                condition=params.condition,
+                value=parsed_value,
+                case_sensitive=params.case_sensitive,
             )
             filtered_count: int = len(filtered_df)
 
-            self.view.operations_panel.filtering_tab.update_filter_preview(filtered_count, total_count)
+            filtering_tab.update_filter_preview(filtered_count, total_count)
         except (ValueError, TypeError, KeyError):
-            self.view.operations_panel.filtering_tab.clear_filter_preview()
+            filtering_tab.clear_filter_preview()
 
     def open_advanced_filter(self) -> None:
         """Open the advanced filter dialog to apply complex/multiple conditions."""
         if self.data_handler.df is None:
             self.no_data_loaded_toast()
             return
+
+        from src.ui.dialogs.FilterAdvancedDialog import FilterAdvancedDialog
 
         dialog = FilterAdvancedDialog(self.data_handler, self.view)
         if dialog.exec():
